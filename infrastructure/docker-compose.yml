@@ -1,0 +1,27 @@
+services:
+  hivemq:
+    image: hivemq/hivemq4:latest
+    container_name: hivemq
+    pull_policy: always
+
+    ports:
+      - "1883:1883"
+      - "8080:8080"
+
+    environment:
+      HIVEMQ_LICENSE_KEY: ${HIVEMQ_LICENSE_KEY}
+      HIVEMQ_LOG_BASED_CLUSTERING_ENABLED: "true"
+      HIVEMQ_CONTROL_CENTER_USER: ${HIVEMQ_CONTROL_CENTER_USER}
+      HIVEMQ_CONTROL_CENTER_PASSWORD: ${HIVEMQ_CONTROL_CENTER_PASSWORD}
+
+    restart: unless-stopped
+    volumes:
+      - ./config.xml:/opt/hivemq/conf/config.xml
+      - ./security/config.xml:/opt/hivemq/extensions/hivemq-enterprise-security-extension/conf/config.xml
+      - ./security/ese-file-realm.xml:/opt/hivemq/extensions/hivemq-enterprise-security-extension/conf/ese-file-realm.xml
+    
+
+
+
+
+    

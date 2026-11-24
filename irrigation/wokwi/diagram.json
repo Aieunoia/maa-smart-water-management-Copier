@@ -9,7 +9,20 @@
       "top": 0,
       "left": 0,
       "attrs": {}
+    },
+    {
+      "type": "wokwi-potentiometer",
+      "id": "pot1",
+      "top": -20,
+      "left": 220,
+      "attrs": {
+        "value": "2000"
+      }
     }
   ],
-  "connections": []
+  "connections": [
+    ["pot1:VCC", "esp:3V3", "red", []],
+    ["pot1:GND", "esp:GND.1", "black", []],
+    ["pot1:SIG", "esp:34", "green", []]
+  ]
 }
