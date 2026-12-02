@@ -1,0 +1,20 @@
+# Environment secrets
+.env
+*.env
+
+# Private keys and certificates
+*.jks
+*.key
+*.pem
+
+# Backups
+*.bak
+
+# Local configuration
+infrastructure/config.xml
+infrastructure/hivemq-config.xml
+infrastructure/security/
+infrastructure/certs/
+
+# ESP32 local credentials
+**/secrets.h

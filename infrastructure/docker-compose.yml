@@ -1,27 +1,75 @@
+
 services:
+  # 1. MQTT Broker
   hivemq:
     image: hivemq/hivemq4:latest
     container_name: hivemq
     pull_policy: always
-
     ports:
       - "1883:1883"
       - "8080:8080"
-
+      - "8883:8883"
     environment:
       HIVEMQ_LICENSE_KEY: ${HIVEMQ_LICENSE_KEY}
       HIVEMQ_LOG_BASED_CLUSTERING_ENABLED: "true"
       HIVEMQ_CONTROL_CENTER_USER: ${HIVEMQ_CONTROL_CENTER_USER}
       HIVEMQ_CONTROL_CENTER_PASSWORD: ${HIVEMQ_CONTROL_CENTER_PASSWORD}
-
+      HIVEMQ_KEYSTORE_PASSWORD: ${HIVEMQ_KEYSTORE_PASSWORD}
     restart: unless-stopped
     volumes:
       - ./config.xml:/opt/hivemq/conf/config.xml
       - ./security/config.xml:/opt/hivemq/extensions/hivemq-enterprise-security-extension/conf/config.xml
       - ./security/ese-file-realm.xml:/opt/hivemq/extensions/hivemq-enterprise-security-extension/conf/ese-file-realm.xml
-    
+      - ./certs:/opt/hivemq/conf/certs
 
+  # 2. Node-RED
+  node-red:
+    image: nodered/node-red:latest
+    container_name: maa-node-red
+    ports:
+      - "1880:1880"
+    environment:
+      TZ: Africa/Casablanca
+    volumes:
+      - node_red_data:/data
+    depends_on:
+      - hivemq
+    restart: unless-stopped
 
+  # 3. InfluxDB
+  influxdb:
+    image: influxdb:2.7
+    container_name: maa-influxdb
+    ports:
+      - "8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUXDB_USERNAME}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUXDB_PASSWORD}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUXDB_ORG}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUXDB_BUCKET}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUXDB_ADMIN_TOKEN}
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+    restart: unless-stopped
 
+  # 4. Grafana
+  grafana:
+    image: grafana/grafana:latest
+    container_name: maa-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - influxdb
+    restart: unless-stopped
 
-    
+volumes:
+  node_red_data:
+  influxdb_data:
+  grafana_data:
+

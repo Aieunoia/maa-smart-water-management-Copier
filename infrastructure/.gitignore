@@ -1,3 +1,25 @@
 .env
+*.env
+*.bak
+*.jks
+*.key
+*.pem
 config.xml
+hivemq-config.xml
 security/
+certs/
+# Local secrets and private certificates
+.env
+*.env
+*.bak
+*.jks
+*.key
+*.pem
+
+# Local HiveMQ configuration
+config.xml
+hivemq-config.xml
+security/
+certs/
+
+!.env.example
