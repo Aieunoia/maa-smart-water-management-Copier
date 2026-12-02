@@ -1,0 +1,4 @@
+.pio/
+.platformio/
+.vscode/
+include/config.h
