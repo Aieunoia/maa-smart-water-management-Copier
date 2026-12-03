@@ -1,0 +1,11 @@
+# Exemple pour le broker de fuite local. Adapter les chemins selon le PC.
+# Ne placer ni mot de passe ni clé privée dans le dépôt Git.
+# Ce port 8883 correspond au programme ESP32 existant.
+listener 8883 127.0.0.1
+protocol mqtt
+allow_anonymous false
+password_file G:/Apps/Mosquitto/local/passwords.txt
+certfile G:/Apps/Mosquitto/local/server.cert.pem
+keyfile G:/Apps/Mosquitto/local/server.key.pem
+persistence false
+log_dest stdout

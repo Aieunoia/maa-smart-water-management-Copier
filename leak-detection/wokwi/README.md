@@ -36,16 +36,14 @@ Le commutateur **PÉRIODE** simule la plage horaire de 02 h 30 à 05 h 30.
 Il reste un choix manuel pour la démonstration, même lorsque le Wi-Fi est
 configuré. L'horloge UTC obtenue par le réseau sert aux dates des messages MQTT.
 Le bouton **FERMER VIA APPLI** simule une future commande de l'application.
-Les messages du moniteur série contenant `Telegram later` sont de simples
-indications : aucun message Telegram n'est encore envoyé. Le programme
-`main.cpp` et ses messages série restent en anglais pour le moment.
+Le texte série `Telegram later` est ancien : l'alerte est maintenant publiée sur MQTT et Node-RED peut envoyer la notification Telegram. Le code et les messages série restent en anglais.
 
 Selon notre interprétation de la note manuscrite, la règle de nuit déclenche
 une alerte après 7 minutes d'écoulement et ferme automatiquement la vanne si
 le débit dépasse ensuite 15 L/min. La règle de jour déclenche une alerte après
 15 minutes si le débit dépasse 15 L/min ; la fermeture est demandée avec le
 bouton qui simule l'application. Ces règles sont à confirmer avec le groupe
-avant de connecter Node-RED ou une vraie vanne.
+avant de connecter une vraie vanne.
 
 ## Connexion MQTT sécurisée
 
@@ -87,5 +85,40 @@ pas la confirmation mécanique d'une vanne réelle.
 
 PlatformIO compile `src/main.cpp` selon `platformio.ini`. Wokwi charge le
 programme compilé grâce à `wokwi.toml`. Ne pas publier de mots de passe ni de
-clés privées. La connexion de bout en bout attend encore l'adresse et les
-identifiants valides du broker, ainsi qu'un traitement Node-RED.
+clés privées.
+
+## Essai avec le broker local
+
+Sur ce PC, `include/config.h` a été créé localement avec `host.wokwi.internal`,
+le port TLS `8883`, les identifiants du broker et son certificat CA public. Ce
+fichier est ignoré par Git. Les clés privées et le fichier des identifiants
+restent dans `G:\Apps\Mosquitto\local`, hors du dépôt.
+
+Après `.\build.cmd`, démarrer `Wokwi: Start Simulator` dans VS Code. Ouvrir le
+robinet simulé et observer les messages sur `ma'a/site01/leak/flow` avec MQTTX.
+L'essai du 3 décembre 2026 a reçu un débit de `2.50 L/min` et un total croissant
+dans le format JSON convenu. Le broker a confirmé une connexion TLS de
+`esp32-leak-01` et son abonnement au sujet de commande.
+
+Une commande JSON avec `device_id: "esp32-leak-01"`,
+`module: "leak_detection"`, `data.action: "CLOSE"` et un `data.command_id`
+unique a été envoyée sur `ma'a/site01/leak/valve/command`, avec QoS 1 et sans
+`retain`. Le sujet `ma'a/site01/leak/valve/status` a répondu avec
+`valve_state: "CLOSED"` et le même `command_id`. Le débit publié est ensuite
+passé à `0.00 L/min` et la LED bleue s'est allumée.
+
+La reconnexion automatique **dans la même session Wokwi** après redémarrage du
+broker n'a pas été confirmée : cette session a cessé de produire des messages.
+Après rechargement de la fenêtre VS Code, une nouvelle simulation s'est
+connectée au broker redémarré et une mesure a été reçue. Le code de
+reconnexion est conservé ; il faudra refaire le contrôle sans relancer Wokwi
+avant de considérer la reprise automatique validée.
+Le flux Node-RED local est disponible dans `../node-red/flows.json`.
+
+## Alerte exacte de l'ESP32 et fermeture à distance
+
+L'ESP32 publie maintenant une alerte sur `ma'a/site01/leak/alert` lorsque sa LED rouge s'allume. Le message reprend l'enveloppe commune (`device_id`, `module`, `timestamp`, `data`) ; `data.alert_type` vaut `NIGHT_FLOW` ou `DAY_HIGH_FLOW`, avec `data.flow_rate_l_min`. Le flux Node-RED reçoit cet événement et envoie le texte français à Telegram. Les messages de débit et d'état de vanne existants gardent leur format. La vanne fermée continue à produire une notification distincte via `ma'a/site01/leak/valve/status`.
+
+Pour demander la fermeture depuis une future application, publier sur `ma'a/site01/leak/valve/command` un JSON ciblant `esp32-leak-01`, contenant `module: "leak_detection"` et `data: {"action":"CLOSE","command_id":"demo-close-01"}`. Utiliser un identifiant neuf pour chaque commande, QoS 1 et sans `retain`. L'ESP32 accepte déjà cette commande et répond sur `ma'a/site01/leak/valve/status`. Le bouton Wokwi « FERMER VIA APPLI » reste une simulation locale ; il ne représente pas encore une interface d'application réelle.
+
+Le test MQTT local de l'alerte nocturne à 5 L/min a reçu la confirmation « Notification Telegram envoyée ». Pour vérifier la chaîne complète avec Wokwi, reconstruire le programme, redémarrer la simulation, choisir NUIT, ouvrir le robinet à moins de 15 L/min et attendre 35 secondes. La LED rouge et la notification doivent apparaître, sans fermeture de la vanne.

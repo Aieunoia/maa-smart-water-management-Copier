@@ -14,6 +14,7 @@
 constexpr char DEVICE_ID[] = "esp32-leak-01";
 constexpr char MODULE_ID[] = "leak_detection";
 constexpr char FLOW_TOPIC[] = "ma'a/site01/leak/flow";
+constexpr char ALERT_TOPIC[] = "ma'a/site01/leak/alert";
 constexpr char VALVE_COMMAND_TOPIC[] = "ma'a/site01/leak/valve/command";
 constexpr char VALVE_STATUS_TOPIC[] = "ma'a/site01/leak/valve/status";
 constexpr unsigned long FLOW_PUBLISH_MS = 5000;
@@ -26,6 +27,8 @@ unsigned long lastMqttAttemptMs = 0;
 unsigned long lastFlowPublishMs = 0;
 bool clockRequested = false;
 bool statusPending = true;
+bool alertPending = false;
+const char *alertKind = "";
 char lastCommandId[48] = "";
 
 bool mqttConfigured() {
@@ -61,6 +64,7 @@ void onMqttMessage(char *topic, byte *payload, unsigned int length);
 void maintainNetwork(unsigned long nowMs);
 void publishValveStatus();
 void publishFlow(float flowRate);
+void publishAlert(float flowRate);
 
 // Wokwi demonstration inputs. The knob represents a flow sensor; the switches
 // stand in for a tap and for the 02:30-05:30 time window until we have a clock.
@@ -139,6 +143,8 @@ void loop() {
   } else if (!tapOpen && wasTapOpen) {
     valveClosed = false;
     alertActive = false;
+    alertPending = false;
+    alertKind = "";
     lastCommandId[0] = '\0';
     statusPending = true;
     Serial.println("TAP CLOSED: timer and alarm reset; valve reopened.");
@@ -158,6 +164,8 @@ void loop() {
     if (night && openDemoMinutes >= NIGHT_LIMIT_MIN) {
       if (!alertActive) {
         alertActive = true;
+        alertKind = "NIGHT_FLOW";
+        alertPending = true;
         Serial.println("ALERT: tap still flowing at night (Telegram later).");
       }
       if (flowRate > HIGH_FLOW_L_MIN && !valveClosed) {
@@ -168,6 +176,8 @@ void loop() {
     } else if (!night && openDemoMinutes >= DAY_LIMIT_MIN &&
                flowRate > HIGH_FLOW_L_MIN && !alertActive) {
       alertActive = true;
+      alertKind = "DAY_HIGH_FLOW";
+      alertPending = true;
       Serial.println("ALERT: long high flow during day (Telegram later).");
     }
   }
@@ -190,6 +200,7 @@ void loop() {
   digitalWrite(VALVE_LED_PIN, valveClosed);
 
   if (mqttClient.connected()) {
+    if (alertPending) publishAlert(flowRate);
     if (statusPending) publishValveStatus();
     if (nowMs - lastFlowPublishMs >= FLOW_PUBLISH_MS) {
       lastFlowPublishMs = nowMs;
@@ -317,6 +328,23 @@ void publishFlow(float flowRate) {
   if (length <= 0 || length >= static_cast<int>(sizeof(message))) return;
   if (mqttClient.publish(FLOW_TOPIC, message, false)) {
     Serial.print("MQTT flow: ");
+    Serial.println(message);
+  }
+}
+
+void publishAlert(float flowRate) {
+  char timestamp[21];
+  if (!utcTimestamp(timestamp, sizeof(timestamp))) return;
+  char message[256];
+  const int length = snprintf(
+      message, sizeof(message),
+      "{\"device_id\":\"%s\",\"module\":\"%s\",\"timestamp\":\"%s\","
+      "\"data\":{\"alert_type\":\"%s\",\"flow_rate_l_min\":%.2f}}",
+      DEVICE_ID, MODULE_ID, timestamp, alertKind, flowRate);
+  if (length <= 0 || length >= static_cast<int>(sizeof(message))) return;
+  if (mqttClient.publish(ALERT_TOPIC, message, false)) {
+    alertPending = false;
+    Serial.print("MQTT alert: ");
     Serial.println(message);
   }
 }

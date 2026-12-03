@@ -1,0 +1,390 @@
+[
+    {
+        "id": "leak_tab",
+        "type": "tab",
+        "label": "Détection de fuite — réception MQTT",
+        "disabled": false,
+        "info": "Réception des mesures de débit et de l'état de la vanne."
+    },
+    {
+        "id": "leak_tls",
+        "type": "tls-config",
+        "name": "CA du broker local",
+        "certType": "files",
+        "cert": "",
+        "key": "",
+        "ca": "data/ca.cert.pem",
+        "servername": "localhost",
+        "verifyservercert": true
+    },
+    {
+        "id": "leak_broker",
+        "type": "mqtt-broker",
+        "name": "Broker MQTT local sécurisé",
+        "broker": "127.0.0.1",
+        "port": "8883",
+        "tls": "leak_tls",
+        "clientid": "node-red-leak-local",
+        "usetls": true,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true,
+        "autoConnect": true
+    },
+    {
+        "id": "leak_flow_in",
+        "type": "mqtt in",
+        "z": "leak_tab",
+        "name": "Mesures de débit",
+        "topic": "ma'a/site01/leak/flow",
+        "qos": "1",
+        "datatype": "auto-detect",
+        "broker": "leak_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 100,
+        "wires": [
+            [
+                "leak_flow_debug"
+            ]
+        ]
+    },
+    {
+        "id": "leak_flow_debug",
+        "type": "debug",
+        "z": "leak_tab",
+        "name": "Débit reçu",
+        "active": true,
+        "tosidebar": true,
+        "console": true,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "x": 430,
+        "y": 100,
+        "wires": []
+    },
+    {
+        "id": "leak_valve_in",
+        "type": "mqtt in",
+        "z": "leak_tab",
+        "name": "État de la vanne",
+        "topic": "ma'a/site01/leak/valve/status",
+        "qos": "1",
+        "datatype": "auto-detect",
+        "broker": "leak_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 180,
+        "wires": [
+            [
+                "leak_valve_debug",
+                "leak_valve_alert"
+            ]
+        ]
+    },
+    {
+        "id": "leak_valve_debug",
+        "type": "debug",
+        "z": "leak_tab",
+        "name": "État reçu",
+        "active": true,
+        "tosidebar": true,
+        "console": true,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "x": 430,
+        "y": 180,
+        "wires": []
+    },
+    {
+        "id": "leak_detect",
+        "y": 140,
+        "initialize": "",
+        "name": "Surveiller les débits",
+        "type": "function",
+        "z": "leak_tab",
+        "noerr": 0,
+        "x": 430,
+        "finalize": "",
+        "wires": [
+            [
+                "leak_telegram"
+            ]
+        ],
+        "timeout": 0,
+        "outputs": 1,
+        "func": "const p = msg.payload;\nif (!p || p.device_id !== \"esp32-leak-01\" || p.module !== \"leak_detection\" || !p.data) return null;\nconst rate = Number(p.data.flow_rate_l_min), total = Number(p.data.flow_total_l);\nif (!Number.isFinite(rate) || rate < 0 || !Number.isFinite(total) || total < 0) return null;\nconst now = Date.now();\nconst parts = new Intl.DateTimeFormat(\"en-GB\", {timeZone:\"Africa/Casablanca\", hour:\"2-digit\", minute:\"2-digit\", hourCycle:\"h23\"}).formatToParts(new Date(now));\nconst hour = Number(parts.find(x => x.type === \"hour\").value);\nconst minute = Number(parts.find(x => x.type === \"minute\").value);\nconst night = hour * 60 + minute >= 150 && hour * 60 + minute < 330;\nlet state = context.get(\"episode\") || {};\nif (rate === 0) { context.set(\"episode\", {}); return null; }\nif (!state.flowSince) state.flowSince = now;\nif (rate > 15) { if (!state.highSince) state.highSince = now; } else state.highSince = null;\nlet alert = null;\nif (night && !state.nightSent && now - state.flowSince >= 35000) {\n    state.nightSent = true;\n    alert = `Alerte fuite : écoulement pendant la nuit (02:30–05:30). Débit ${rate.toFixed(2)} L/min, total ${total.toFixed(2)} L.`;\n} else if (!night && !state.daySent && state.highSince && now - state.highSince >= 75000) {\n    state.daySent = true;\n    alert = `Alerte fuite : débit supérieur à 15 L/min pendant 15 minutes simulées. Débit ${rate.toFixed(2)} L/min, total ${total.toFixed(2)} L.`;\n}\ncontext.set(\"episode\", state);\nreturn alert ? {payload:alert} : null;",
+        "libs": []
+    },
+    {
+        "id": "leak_valve_alert",
+        "y": 220,
+        "initialize": "",
+        "name": "Surveiller la vanne",
+        "type": "function",
+        "z": "leak_tab",
+        "noerr": 0,
+        "x": 430,
+        "finalize": "",
+        "wires": [
+            [
+                "leak_telegram"
+            ]
+        ],
+        "timeout": 0,
+        "outputs": 1,
+        "func": "const p = msg.payload;\nif (!p || p.device_id !== \"esp32-leak-01\" || p.module !== \"leak_detection\" || !p.data) return null;\nconst value = p.data.valve_state;\nif (value !== \"OPEN\" && value !== \"CLOSED\") return null;\nconst previous = context.get(\"valveState\");\ncontext.set(\"valveState\", value);\nif (value !== \"CLOSED\" || previous === \"CLOSED\") return null;\nreturn {payload:`Vanne fermée sur esp32-leak-01. Commande : ${p.data.command_id || \"fermeture locale\"}.`};",
+        "libs": []
+    },
+    {
+        "id": "leak_telegram",
+        "y": 180,
+        "initialize": "",
+        "name": "Préparer Telegram",
+        "type": "function",
+        "z": "leak_tab",
+        "noerr": 0,
+        "x": 680,
+        "finalize": "",
+        "wires": [
+            [
+                "leak_telegram_http"
+            ],
+            [
+                "leak_alert_debug"
+            ]
+        ],
+        "timeout": 0,
+        "outputs": 2,
+        "func": "const token = env.get(\"TELEGRAM_BOT_TOKEN\"), chat = env.get(\"TELEGRAM_CHAT_ID\");\nconst text = String(msg.payload || \"\");\nif (!text) return null;\nif (!token || !chat) return [null, {payload:`Telegram non configuré — ${text}`}];\nreturn [{method:\"POST\",url:`https://api.telegram.org/bot${token}/sendMessage`,headers:{\"content-type\":\"application/json\"},payload:{chat_id:chat,text,...(msg.allowClose ? {reply_markup:{inline_keyboard:[[{text:\"Fermer la vanne\",callback_data:\"close_valve\"}]]}} : {})}},null];",
+        "libs": []
+    },
+    {
+        "id": "leak_telegram_http",
+        "insecureHTTPParser": false,
+        "type": "http request",
+        "x": 920,
+        "authType": "",
+        "y": 140,
+        "proxy": "",
+        "headers": [],
+        "wires": [
+            [
+                "leak_telegram_result"
+            ]
+        ],
+        "ret": "obj",
+        "method": "use",
+        "tls": "",
+        "paytoqs": "ignore",
+        "name": "Envoyer Telegram",
+        "senderr": false,
+        "persist": false,
+        "z": "leak_tab",
+        "url": ""
+    },
+    {
+        "id": "leak_telegram_result",
+        "y": 140,
+        "initialize": "",
+        "name": "Vérifier l'envoi",
+        "type": "function",
+        "z": "leak_tab",
+        "noerr": 0,
+        "x": 1120,
+        "finalize": "",
+        "wires": [
+            [
+                "leak_alert_debug"
+            ]
+        ],
+        "timeout": 0,
+        "outputs": 1,
+        "func": "const ok = msg.statusCode === 200 && msg.payload && msg.payload.ok === true;\nif (!ok) node.warn(`Échec Telegram : HTTP ${msg.statusCode || \"inconnu\"}`);\nreturn {payload:ok ? \"Notification Telegram envoyée.\" : `Échec Telegram : HTTP ${msg.statusCode || \"inconnu\"}`};",
+        "libs": []
+    },
+    {
+        "tostatus": false,
+        "id": "leak_alert_debug",
+        "complete": "payload",
+        "console": true,
+        "name": "Alertes et envois",
+        "type": "debug",
+        "z": "leak_tab",
+        "x": 1120,
+        "targetType": "msg",
+        "wires": [],
+        "y": 220,
+        "tosidebar": true,
+        "active": true
+    },
+    {
+        "id": "leak_alert_in",
+        "type": "mqtt in",
+        "z": "leak_tab",
+        "name": "Alerte ESP32",
+        "topic": "ma'a/site01/leak/alert",
+        "qos": "1",
+        "datatype": "auto-detect",
+        "broker": "leak_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 300,
+        "wires": [
+            [
+                "leak_alert_from_esp"
+            ]
+        ]
+    },
+    {
+        "id": "leak_alert_from_esp",
+        "type": "function",
+        "z": "leak_tab",
+        "name": "Préparer alerte ESP32",
+        "func": "const p = msg.payload;\nif (!p || p.device_id !== \"esp32-leak-01\" || p.module !== \"leak_detection\" || !p.data) return null;\nconst type = p.data.alert_type, rate = Number(p.data.flow_rate_l_min);\nif (!Number.isFinite(rate) || rate < 0) return null;\nif (type === \"NIGHT_FLOW\") return {allowClose:true,payload: \"Alerte de nuit : écoulement depuis 7 minutes simulées. Débit \" + rate.toFixed(2) + \" L/min. Vanne ouverte si débit inférieur ou égal à 15 L/min.\"};\nif (type === \"DAY_HIGH_FLOW\") return {allowClose:true,payload: \"Alerte de jour : débit élevé après 15 minutes simulées. Débit \" + rate.toFixed(2) + \" L/min.\"};\nreturn null;",
+        "outputs": 1,
+        "noerr": 0,
+        "x": 470,
+        "y": 300,
+        "wires": [
+            [
+                "leak_telegram"
+            ]
+        ]
+    },
+    {
+        "id": "tg_poll",
+        "type": "inject",
+        "z": "leak_tab",
+        "name": "Vérifier les réponses Telegram",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "5",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 190,
+        "y": 380,
+        "wires": [
+            [
+                "tg_get_prepare"
+            ]
+        ]
+    },
+    {
+        "id": "tg_get_prepare",
+        "type": "function",
+        "z": "leak_tab",
+        "name": "Préparer getUpdates",
+        "func": "const token=env.get(\"TELEGRAM_BOT_TOKEN\"); if(!token) return null; const offset=flow.get(\"tgOffset\"); msg.method=\"GET\"; msg.url=`https://api.telegram.org/bot${token}/getUpdates?timeout=0&allowed_updates=%5B%22callback_query%22%5D`+(offset?`&offset=${offset}`:\"\"); delete msg.payload; return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "x": 450,
+        "y": 380,
+        "wires": [
+            [
+                "tg_get_http"
+            ]
+        ]
+    },
+    {
+        "id": "tg_get_http",
+        "type": "http request",
+        "z": "leak_tab",
+        "name": "Lire Telegram",
+        "method": "use",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 700,
+        "y": 380,
+        "wires": [
+            [
+                "tg_handle"
+            ]
+        ]
+    },
+    {
+        "id": "tg_handle",
+        "type": "function",
+        "z": "leak_tab",
+        "name": "Valider le bouton",
+        "func": "const body=msg.payload; if(msg.statusCode!==200 || !body || !body.ok || !Array.isArray(body.result)) return null;\nlet offset=flow.get(\"tgOffset\");\nconst ids=body.result.map(x=>x.update_id).filter(Number.isInteger);\nif(!offset){if(ids.length) flow.set(\"tgOffset\",Math.max(...ids)+1); else flow.set(\"tgOffset\",1); return null;}\nconst commands=[],answers=[];\nfor(const u of body.result){if(!Number.isInteger(u.update_id)||u.update_id<offset) continue; offset=Math.max(offset,u.update_id+1); const c=u.callback_query; if(!c) continue;\nconst allowed=String(c.from && c.from.id)===String(env.get(\"TELEGRAM_CHAT_ID\")) && String(c.message && c.message.chat && c.message.chat.id)===String(env.get(\"TELEGRAM_CHAT_ID\"));\nconst fresh=c.message && Number.isFinite(c.message.date) && Date.now()/1000-c.message.date<600;\nconst accept=allowed && fresh && c.data===\"close_valve\"; node.warn(\"Bouton Telegram: autorise=\"+allowed+\", recent=\"+fresh+\", action=\"+String(c.data));\nconst token=env.get(\"TELEGRAM_BOT_TOKEN\"); answers.push({method:\"POST\",url:`https://api.telegram.org/bot${token}/answerCallbackQuery`,headers:{\"content-type\":\"application/json\"},payload:{callback_query_id:c.id,text:accept?\"Commande envoyée ; attente de la vanne.\":\"Commande expirée ou non autorisée.\"}});\nif(accept){const id=`tg-${u.update_id}`; commands.push({topic:\"ma'a/site01/leak/valve/command\",qos:\"1\",retain:false,payload:JSON.stringify({device_id:\"esp32-leak-01\",module:\"leak_detection\",timestamp:new Date().toISOString().replace(/\\.\\d{3}Z$/,\"Z\"),data:{action:\"CLOSE\",command_id:id}})});}}\nflow.set(\"tgOffset\",offset); for(const c of commands) node.send([c,null]); for(const a of answers) node.send([null,a]); return null;",
+        "outputs": 2,
+        "noerr": 0,
+        "x": 930,
+        "y": 380,
+        "wires": [
+            [
+                "tg_mqtt_close"
+            ],
+            [
+                "tg_answer_http"
+            ]
+        ]
+    },
+    {
+        "id": "tg_mqtt_close",
+        "type": "mqtt out",
+        "z": "leak_tab",
+        "name": "Commander la fermeture",
+        "topic": "ma'a/site01/leak/valve/command",
+        "qos": "1",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "leak_broker",
+        "x": 1190,
+        "y": 340,
+        "wires": []
+    },
+    {
+        "id": "tg_answer_http",
+        "type": "http request",
+        "z": "leak_tab",
+        "name": "Répondre au bouton",
+        "method": "use",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 1190,
+        "y": 420,
+        "wires": [
+            []
+        ]
+    }
+]
