@@ -21,7 +21,8 @@ Tous les topics suivent cette structure :
 
 | Topic | Émetteur | Type |
 |---|---|---|
-| `ma'a/site01/irrigation/soil` | ESP32 | Mesure |
+| `ma'a/site01/sensors/soil` | NodeMCU ESP8266 irrigation | Mesure |
+| `ma'a/site01/irrigation/decision` | Node-RED | Decision (Open-Meteo + soil) |
 | `ma'a/site01/irrigation/pump/command` | Node-RED | Commande |
 | `ma'a/site01/irrigation/pump/status` | ESP32 | État |
 | `ma'a/site01/leak/flow` | ESP32 | Mesure |
@@ -33,9 +34,9 @@ Pour écouter tous les messages du projet :
 
 `ma'a/site01/#`
 
-Pour écouter uniquement le module irrigation :
+Pour écouter la mesure du sol :
 
-`ma'a/site01/irrigation/#`
+`ma'a/site01/sensors/soil`
 
 ## 3. Structure JSON des messages
 
@@ -70,20 +71,21 @@ commande, l'alerte et l'état. Les exemples 4.4 à 4.7 suivent ce format.
 
 ### 4.1 Mesure d'humidité du sol
 
-**Topic :** `ma'a/site01/irrigation/soil`
+**Topic :** `ma'a/site01/sensors/soil`
 
-**Émetteur :** ESP32 irrigation
+**Émetteur :** NodeMCU ESP8266 irrigation
 
 ```json
 {
-  "version": "1.0",
-  "device_id": "esp32-irrigation-01",
+  "device_id": "esp8266-irrigation-01",
   "module": "irrigation",
-  "message_type": "measurement",
-  "timestamp": "2026-11-24T18:30:00Z",
+  "timestamp": "2026-12-05T18:30:00Z",
   "data": {
     "soil_moisture": 35,
-    "unit": "%"
+    "soil_raw": 742,
+    "soil_state": "intermediaire",
+    "soil_fault": false,
+    "alert": false
   }
 }
 ```

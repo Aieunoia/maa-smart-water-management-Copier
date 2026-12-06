@@ -3,12 +3,17 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <sys/time.h>
 #include <time.h>
 
 #if __has_include("config.h")
 #include "config.h"
 #else
 #include "config.example.h"
+#endif
+
+#if __has_include("build_epoch.h")
+#include "build_epoch.h"
 #endif
 
 constexpr char DEVICE_ID[] = "esp32-leak-01";
@@ -25,7 +30,9 @@ PubSubClient mqttClient(tlsClient);
 unsigned long lastWiFiAttemptMs = 0;
 unsigned long lastMqttAttemptMs = 0;
 unsigned long lastFlowPublishMs = 0;
+unsigned long lastClockLogMs = 0;
 bool clockRequested = false;
+bool usedBuildClock = false;
 bool statusPending = true;
 bool alertPending = false;
 const char *alertKind = "";
@@ -129,6 +136,7 @@ void loop() {
   maintainNetwork(nowMs);
   const unsigned long elapsedMs = nowMs - lastSampleMs;
   if (elapsedMs < SAMPLE_MS) {
+    delay(1);
     return;
   }
   lastSampleMs = nowMs;
@@ -277,7 +285,26 @@ void maintainNetwork(unsigned long nowMs) {
 
   if (!mqttClient.connected()) {
     char timestamp[21];
-    if (!utcTimestamp(timestamp, sizeof(timestamp))) return;
+    // Wokwi demo fallback: keep certificate validation enabled if virtual NTP
+    // is unavailable. build.cmd writes the host's UTC epoch before compiling.
+#ifdef WOKWI_BUILD_EPOCH
+    if (!usedBuildClock && nowMs >= 15000 &&
+        !utcTimestamp(timestamp, sizeof(timestamp))) {
+      timeval buildTime = {
+          static_cast<time_t>(WOKWI_BUILD_EPOCH + nowMs / 1000), 0};
+      settimeofday(&buildTime, nullptr);
+      usedBuildClock = true;
+      Serial.println("UTC set from build time for Wokwi demo.");
+    }
+#endif
+    if (!utcTimestamp(timestamp, sizeof(timestamp))) {
+      if (nowMs - lastClockLogMs >= RECONNECT_MS) {
+        lastClockLogMs = nowMs;
+        Serial.print("Waiting for UTC time before MQTT; epoch=");
+        Serial.println(static_cast<long>(time(nullptr)));
+      }
+      return;
+    }
     if (lastMqttAttemptMs != 0 &&
         nowMs - lastMqttAttemptMs < RECONNECT_MS) return;
     lastMqttAttemptMs = nowMs;
@@ -291,6 +318,12 @@ void maintainNetwork(unsigned long nowMs) {
     } else {
       Serial.print("MQTT connection failed, state=");
       Serial.println(mqttClient.state());
+      char tlsError[128] = {};
+      const int tlsCode = tlsClient.lastError(tlsError, sizeof(tlsError));
+      if (tlsCode != 0) {
+        Serial.print("TLS error: ");
+        Serial.println(tlsError);
+      }
     }
     return;
   }
@@ -339,8 +372,9 @@ void publishAlert(float flowRate) {
   const int length = snprintf(
       message, sizeof(message),
       "{\"device_id\":\"%s\",\"module\":\"%s\",\"timestamp\":\"%s\","
-      "\"data\":{\"alert_type\":\"%s\",\"flow_rate_l_min\":%.2f}}",
-      DEVICE_ID, MODULE_ID, timestamp, alertKind, flowRate);
+      "\"data\":{\"alert_type\":\"%s\",\"flow_rate_l_min\":%.2f,"
+      "\"flow_total_l\":%.2f}}",
+      DEVICE_ID, MODULE_ID, timestamp, alertKind, flowRate, totalLiters);
   if (length <= 0 || length >= static_cast<int>(sizeof(message))) return;
   if (mqttClient.publish(ALERT_TOPIC, message, false)) {
     alertPending = false;

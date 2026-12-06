@@ -4,15 +4,23 @@ Le flux partageable est `flows.json`. Il reçoit les mesures `ma'a/site01/leak/f
 
 ## Installation sur un autre PC
 
-Installer Node.js et Node-RED. Sur ce PC, Node-RED 5.0.10 est installé sur G: dans `runtime/`. Ce dossier et `data/` sont ignorés par Git. Importer `flows.json` dans l'éditeur Node-RED et adapter le broker `127.0.0.1:8883` si nécessaire. Copier le certificat CA public de son broker local dans `data/ca.cert.pem` et entrer ses identifiants MQTT dans la configuration du broker de Node-RED. Le flux utilise TLS et vérifie le certificat du serveur.
+Avec le projet Docker Compose, utiliser le Node-RED existant sur `http://127.0.0.1:1880`. Le flux `flows.json` est prêt pour HiveMQ sur `hivemq:8883` avec le certificat monté à `/data/hivemq-ca.pem`. Importer uniquement les nœuds de fuite et réutiliser le broker HiveMQ déjà configuré si celui-ci possède les bons identifiants. Ne pas écraser l'onglet d'irrigation ni le volume `node_red_data`. Le flux utilise TLS et vérifie le certificat du serveur.
 
-Créer `data/telegram.env` à partir de `telegram.env.example` avec son propre token de bot et son Chat ID. Ne pas publier ce fichier. Depuis ce dossier, démarrer Node-RED avec :
+Pour le test Telegram final, remplir `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` dans `infrastructure/.env` (ignoré par Git), puis recréer seulement le service Node-RED avec `docker compose -f infrastructure/docker-compose.yml up -d --no-deps --force-recreate node-red`. Ne pas publier le token. Un seul programme doit appeler `getUpdates` pour ce bot.
+
+L'ancien lancement autonome avec `data/telegram.env` reste possible pour comparer avec l'ancien PC :
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-Ouvrir `http://127.0.0.1:1880`. Après modification de `data/telegram.env`, redémarrer Node-RED. Un seul programme doit appeler `getUpdates` pour ce bot.
+Il ne faut pas lancer cette instance autonome en même temps que le Node-RED Docker sur le port `1880`.
+
+Si Node-RED affiche `Waiting for missing types to be registered: influxdb`,
+le flux d'irrigation existant empêche le démarrage normal des deux onglets.
+Installer `node-red-contrib-influxdb@0.7.0` dans le volume persistant
+`/data`, puis redémarrer le service Node-RED. Sur ce PC, le paquet a été
+installé avec `docker exec -u node-red maa-node-red npm install --prefix /data node-red-contrib-influxdb@0.7.0 --no-audit --no-fund`.
 
 ## Fonctionnement
 

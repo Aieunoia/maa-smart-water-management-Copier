@@ -9,8 +9,8 @@ débit ni de vanne physique.
 
 1. Ouvrir le dossier `leak-detection/wokwi` dans VS Code.
 2. Dans un terminal PowerShell ouvert dans ce dossier, lancer `.\build.cmd`.
-   Cette commande compile le programme avec PlatformIO et conserve les gros
-   outils de compilation sur le lecteur G:, car le lecteur C: manquait de place.
+   Cette commande compile le programme avec PlatformIO et conserve les outils
+   de compilation dans le dossier local `.platformio/`.
 3. Ouvrir la palette de commandes de VS Code et choisir
    **Wokwi: Start Simulator**.
 4. Tourner le bouton **DÉBIT** au-dessus de zéro, puis placer **ROBINET** sur
@@ -35,6 +35,10 @@ vitesse. Le volume total d'eau suit également cette horloge accélérée.
 Le commutateur **PÉRIODE** simule la plage horaire de 02 h 30 à 05 h 30.
 Il reste un choix manuel pour la démonstration, même lorsque le Wi-Fi est
 configuré. L'horloge UTC obtenue par le réseau sert aux dates des messages MQTT.
+Si le NTP virtuel de Wokwi ne répond pas, `build.cmd` fournit une heure UTC
+de secours après 15 secondes simulées. Cette heure vient de la compilation :
+recompiler juste avant une démonstration pour éviter des horodatages décalés.
+La vérification du certificat TLS reste activée.
 Le bouton **FERMER VIA APPLI** simule une future commande de l'application.
 Le texte série `Telegram later` est ancien : l'alerte est maintenant publiée sur MQTT et Node-RED peut envoyer la notification Telegram. Le code et les messages série restent en anglais.
 
@@ -87,7 +91,11 @@ PlatformIO compile `src/main.cpp` selon `platformio.ini`. Wokwi charge le
 programme compilé grâce à `wokwi.toml`. Ne pas publier de mots de passe ni de
 clés privées.
 
-## Essai avec le broker local
+## Anciens essais avec Mosquitto
+
+Cette section conserve les résultats de l'ancien PC. Dans le projet intégré,
+le broker est HiveMQ et `include/config.h` doit contenir son certificat et
+ses propres identifiants.
 
 Sur ce PC, `include/config.h` a été créé localement avec `host.wokwi.internal`,
 le port TLS `8883`, les identifiants du broker et son certificat CA public. Ce
