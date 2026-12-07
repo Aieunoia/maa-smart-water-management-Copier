@@ -1,0 +1,5 @@
+.pio/
+.platformio/
+.vscode/
+include/config.h
+include/build_epoch.h

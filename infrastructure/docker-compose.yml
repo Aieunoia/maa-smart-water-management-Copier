@@ -30,8 +30,14 @@ services:
       - "1880:1880"
     environment:
       TZ: Africa/Casablanca
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      IRRIGATION_TELEGRAM_BOT_TOKEN: ${IRRIGATION_TELEGRAM_BOT_TOKEN:-}
+      IRRIGATION_TELEGRAM_CHAT_ID: ${IRRIGATION_TELEGRAM_CHAT_ID:-}
+      INFLUXDB_ADMIN_TOKEN: ${INFLUXDB_ADMIN_TOKEN}
     volumes:
       - node_red_data:/data
+      - ./certs/hivemq-cert-wokwi.pem:/data/hivemq-ca.pem:ro
     depends_on:
       - hivemq
     restart: unless-stopped
@@ -62,8 +68,11 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      INFLUXDB_ADMIN_TOKEN: ${INFLUXDB_ADMIN_TOKEN}
     volumes:
       - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       - influxdb
     restart: unless-stopped

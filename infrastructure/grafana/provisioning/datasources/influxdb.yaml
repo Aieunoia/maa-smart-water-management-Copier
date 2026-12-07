@@ -1,0 +1,16 @@
+apiVersion: 1
+datasources:
+  - name: Maa InfluxDB
+    uid: maa-influxdb
+    type: influxdb
+    access: proxy
+    url: http://influxdb:8086
+    isDefault: true
+    editable: true
+    jsonData:
+      version: Flux
+      organization: maa
+      defaultBucket: water_management
+      tlsSkipVerify: false
+    secureJsonData:
+      token: ${INFLUXDB_ADMIN_TOKEN}

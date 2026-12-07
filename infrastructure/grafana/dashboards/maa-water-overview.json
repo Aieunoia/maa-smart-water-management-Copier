@@ -1,0 +1,802 @@
+{
+  "id": null,
+  "uid": "maa-water-overview",
+  "title": "Ma'a Water Overview",
+  "tags": [
+    "maa",
+    "water",
+    "irrigation",
+    "leak-detection"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 13,
+  "refresh": "10s",
+  "time": {
+    "from": "now-10m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ],
+    "time_options": [
+      "1h",
+      "6h",
+      "24h",
+      "7d",
+      "30d"
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Soil moisture",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maa-influxdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 18,
+            "showPoints": "always",
+            "pointSize": 4
+          },
+          "displayName": "Soil moisture"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "query": "from(bucket: \"water_management\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"soil\" and r._field == \"soil_moisture\")",
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maa-influxdb"
+          },
+          "resultFormat": "time_series",
+          "rawQuery": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Soil sensor raw (ADC)",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maa-influxdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 15,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 18,
+            "showPoints": "always",
+            "pointSize": 4
+          },
+          "displayName": "Raw ADC",
+          "min": 0,
+          "max": 1024
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "query": "from(bucket: \"water_management\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"soil\" and r._field == \"soil_raw\")",
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maa-influxdb"
+          },
+          "resultFormat": "time_series",
+          "rawQuery": true
+        }
+      ],
+      "description": "Raw ADC reading from the NodeMCU soil sensor."
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Flow changes",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maa-influxdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 8,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "liters/min",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "custom": {
+            "lineWidth": 3,
+            "fillOpacity": 25,
+            "showPoints": "always",
+            "pointSize": 4
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:HH:mm:ss"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "_time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:HH:mm:ss"
+              },
+              {
+                "id": "displayName",
+                "value": "Time"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Flow"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "liters/min"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "query": "from(bucket: \"water_management\") |> range(start: -1h) |> filter(fn: (r) => r._measurement == \"leak_flow\" and r._field == \"flow_rate_l_min\") |> group(columns: []) |> sort(columns: [\"_time\"]) |> duplicate(column: \"_value\", as: \"Flow\") |> difference(columns: [\"_value\"], keepFirst: true) |> filter(fn: (r) => not exists r._value or r._value != 0.0) |> keep(columns: [\"_time\", \"Flow\"]) |> sort(columns: [\"_time\"], desc: true) |> limit(n: 12)",
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maa-influxdb"
+          },
+          "resultFormat": "table",
+          "rawQuery": true
+        }
+      ],
+      "description": "Recent readings. The card above shows the latest value."
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Water used",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maa-influxdb"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "liters",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 18,
+            "showPoints": "always",
+            "pointSize": 4
+          },
+          "displayName": "Water used"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "query": "from(bucket: \"water_management\") |> range(start: -24h) |> filter(fn: (r) => r._measurement == \"leak_flow\" and r._field == \"flow_total_l\") |> group(columns: []) |> last() |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maa-influxdb"
+          },
+          "resultFormat": "time_series",
+          "rawQuery": true
+        }
+      ],
+      "description": "Total litres for the current Wokwi run, as reported by the ESP32."
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Leak alerts",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maa-influxdb"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 5,
+        "w": 8,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "liters/min",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 18,
+            "showPoints": "always",
+            "pointSize": 4
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:HH:mm:ss"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "_time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:HH:mm:ss"
+              },
+              {
+                "id": "displayName",
+                "value": "Time"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "query": "from(bucket: \"water_management\") |> range(start: -1h) |> filter(fn: (r) => r._measurement == \"leak_alert\" and r._field == \"alert_type\") |> group(columns: []) |> map(fn: (r) => ({r with _value: if r._value == \"NIGHT_FLOW\" then \"Night flow\" else if r._value == \"DAY_HIGH_FLOW\" then \"High flow\" else r._value})) |> keep(columns: [\"_time\", \"_value\"]) |> rename(columns: {_value: \"Alert\"}) |> sort(columns: [\"_time\"], desc: true) |> limit(n: 12)",
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maa-influxdb"
+          },
+          "resultFormat": "table",
+          "rawQuery": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Current valve state",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maa-influxdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 8,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 18,
+            "showPoints": "always",
+            "pointSize": 4
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "CLOSED",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "OPEN",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "displayName": "Valve"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "query": "from(bucket: \"water_management\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"leak_valve\" and r._field == \"valve_state\") |> group(columns: []) |> last() |> map(fn: (r) => ({r with _value: if r._value == \"OPEN\" then 1 else 0})) |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maa-influxdb"
+          },
+          "resultFormat": "time_series",
+          "rawQuery": true
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Latest valve reports",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maa-influxdb"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 5,
+        "w": 8,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "displayMode": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:HH:mm:ss"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "_time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:HH:mm:ss"
+              },
+              {
+                "id": "displayName",
+                "value": "Time"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "query": "from(bucket: \"water_management\") |> range(start: -1h) |> filter(fn: (r) => r._measurement == \"leak_valve\" and r._field == \"valve_state\") |> group(columns: []) |> sort(columns: [\"_time\"], desc: true) |> limit(n: 6) |> keep(columns: [\"_time\", \"_value\"]) |> rename(columns: {_value: \"Valve\"})",
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maa-influxdb"
+          },
+          "resultFormat": "table",
+          "rawQuery": true
+        }
+      ],
+      "description": "Newest valve status reports, including repeated CLOSE commands."
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Current flow",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maa-influxdb"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 8,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "liters/min",
+          "color": {
+            "mode": "thresholds",
+            "fixedColor": "blue"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 18,
+            "showPoints": "always",
+            "pointSize": 4
+          },
+          "displayName": "Flow",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "blue",
+                "value": 0.01
+              },
+              {
+                "color": "red",
+                "value": 15.01
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "query": "from(bucket: \"water_management\") |> range(start: -24h) |> filter(fn: (r) => r._measurement == \"leak_flow\" and r._field == \"flow_rate_l_min\") |> group(columns: []) |> last() |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maa-influxdb"
+          },
+          "resultFormat": "time_series",
+          "rawQuery": true
+        }
+      ],
+      "description": "Latest flow rate. It becomes 0 when the tap or valve closes."
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Irrigation decision",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maa-influxdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 12,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 18,
+            "showPoints": "always",
+            "pointSize": 4
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "NO ACTION / NEUTRAL",
+                  "color": "blue"
+                },
+                "1": {
+                  "text": "WATER",
+                  "color": "orange"
+                },
+                "2": {
+                  "text": "DO NOT WATER - WET SOIL",
+                  "color": "green"
+                },
+                "3": {
+                  "text": "DO NOT WATER - RAIN FORECAST",
+                  "color": "blue"
+                },
+                "7": {
+                  "text": "SENSOR DATA INACTIVE",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "displayName": "Decision"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "query": "import \"date\"\nfrom(bucket: \"water_management\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"irrigation_decision\" and r._field == \"irrigation_state\") |> group(columns: []) |> last() |> map(fn: (r) => ({r with _value: if r._time < date.sub(from: now(), d: 30s) then 7 else if r._value == \"ARROSER\" then 1 else if r._value == \"NE_PAS_ARROSER_SOL_HUMIDE\" then 2 else if r._value == \"NE_PAS_ARROSER_PLUIE\" then 3 else 0})) |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maa-influxdb"
+          },
+          "resultFormat": "time_series",
+          "rawQuery": true
+        }
+      ],
+      "description": "Only the three actionable decisions are shown. Neutral 30-60% readings produce no irrigation state. A reading older than 30 seconds means soil data is inactive."
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Open-Meteo forecast (next 6h)",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maa-influxdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 23,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 18,
+            "showPoints": "always",
+            "pointSize": 4
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rain_probability_max"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rain_forecast_mm"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "lengthmm"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "query": "from(bucket: \"water_management\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"irrigation_weather\" and (r._field == \"rain_probability_max\" or r._field == \"rain_forecast_mm\")) |> group(columns: []) |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\") |> sort(columns: [\"_time\"], desc: true) |> limit(n: 1)",
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maa-influxdb"
+          },
+          "resultFormat": "time_series",
+          "rawQuery": true
+        }
+      ],
+      "timeFrom": "24h",
+      "description": "Latest rain probability and precipitation forecast, refreshed every 30 minutes."
+    }
+  ]
+}
