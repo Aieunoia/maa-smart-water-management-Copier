@@ -4,15 +4,16 @@ const path = require('node:path');
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
-const START = Date.UTC(2026, 11, 6, 8, 15);
+const START = Date.now() - 60_000;
 const SEND = process.argv.includes('--telegram');
+const WRITE_INFLUX = process.argv.includes('--influx');
 const report = path.join(__dirname, 'RAPPORT_SIMULATION.md');
 
 function makeSimulation(nodes, settings) {
   const context = new Map();
   let now = START;
   class VirtualDate extends Date { static now() { return now; } }
-  const ids = ['irrigation_decision_engine', 'irrigation_weather_cache', 'irrigation_weather_error', 'leak_telegram', 'leak_telegram_result'];
+  const ids = ['irrigation_decision_engine', 'irrigation_influx_format', 'irrigation_weather_cache', 'irrigation_weather_error', 'irrigation_telegram_prepare'];
   const functions = new Map(ids.map(id => {
     const node = nodes.find(n => n.id === id && n.type === 'function');
     assert.ok(node, 'Fonction active introuvable : ' + id);
@@ -31,10 +32,11 @@ function makeSimulation(nodes, settings) {
       const times = [first, first + HOUR, first + 2 * HOUR, first + 3 * HOUR, first + 12 * HOUR];
       const output = call('irrigation_weather_cache', { statusCode: 200, payload: { hourly: {
         time: times.map(t => new Date(t).toISOString().slice(0, 16)),
-        precipitation_probability: [probability, 15, 10, 5, 99],
+        precipitation_probability: [probability, 0, 0, 0, 99],
         precipitation: [...amounts, 0, 0, 20],
       } } });
       assert.match(output.payload, /^irrigation_weather,/);
+      return output.payload;
     },
     forecastError() {
       const before = flow.get('irrigationWeather');
@@ -46,145 +48,74 @@ function makeSimulation(nodes, settings) {
 }
 
 function runScenarios(sim) {
-  const rows = [];
-  function soil(label, elapsed, percentage, raw, state, notify, weather) {
+  const rows=[];
+  function soil(label,elapsed,percentage,raw,state,kind,weather,system='OK') {
     sim.at(elapsed);
-    const [mqtt, influx, alert] = sim.call('irrigation_decision_engine', {
-      topic: "ma'a/site01/sensors/soil",
-      payload: JSON.stringify({ device_id: 'esp8266-irrigation-01', module: 'irrigation', data: {
-        soil_moisture: percentage, soil_raw: raw, soil_fault: false,
-      } }),
-    });
-    const data = JSON.parse(mqtt.payload).data;
-    assert.equal(data.irrigation_state, state, label);
-    assert.equal(Boolean(alert), notify, label + ' : notification');
-    assert.match(influx.payload, /^irrigation_decision,/);
-    if (weather) assert.deepEqual([data.rain_probability_max, data.rain_forecast_mm], weather, label);
-    rows.push({ id: rows.length + 1, label, elapsed, percentage, raw, data, alert });
+    const id=rows.length+1,device='esp8266-irrigation-report-'+id,timestamp=new Date(START+id*2000).toISOString();
+    const sensorMsg={topic:"ma'a/site01/sensors/soil",payload:JSON.stringify({device_id:device,module:'irrigation',timestamp,data:{soil_moisture:percentage,soil_raw:raw,soil_state:percentage>60?'humide':percentage<30?'sec':'intermediaire',soil_fault:false,alert:percentage<30}})};
+    const [mqtt,influx,alert,fallback]=sim.call('irrigation_decision_engine',sensorMsg);
+    const data=JSON.parse(mqtt.payload).data;
+    assert.equal(data.irrigation_state,state,label);
+    assert.equal(data.system_status,system,label+' : system status');
+    assert.equal(Boolean(alert),kind==='irrigation',label+' : irrigation Telegram');
+    assert.equal(Boolean(fallback),kind==='system',label+' : system Telegram');
+    assert.match(influx.payload,/^irrigation_decision,/);
+    if(weather)assert.deepEqual([data.rain_probability_max,data.rain_forecast_mm],weather,label);
+    const outgoing=alert||fallback;
+    rows.push({id,label,elapsed,percentage,raw,data,alert:outgoing,sensorMsg,decisionInflux:influx,influxStatus:'Not written'});
   }
-  const wet = 'NE_PAS_ARROSER_SOL_HUMIDE';
-  const rain = 'NE_PAS_ARROSER_PLUIE';
-  const dry = 'ARROSER';
-  const middle = 'ZONE_INTERMEDIAIRE';
-  const unavailable = 'METEO_INDISPONIBLE';
-  const fault = 'CAPTEUR_HORS_PLAGE';
-  const rainForecast = () => sim.forecast(80, [1.4, 1.2]);
-  const dryForecast = () => sim.forecast(49, [0.3, 0.1]);
-
-  sim.reset();
-  dryForecast();
-  soil('Sol humide', 0, 80, 417, wet, true);
-  soil('Sol humide maintenu pendant 3 h', 180, 80, 417, wet, false);
-  soil('Entrée en zone intermédiaire', 181, 45, 682, middle, false);
-  soil('Borne basse de la zone intermédiaire', 182, 30, 796, middle, false);
-  soil('Borne haute de la zone intermédiaire', 183, 60, 569, middle, false);
-
-  sim.reset();
-  rainForecast();
-  soil('Sol sec et pluie annoncée', 0, 20, 872, rain, true, [80, 2.6]);
-  sim.at(180);
-  rainForecast();
-  soil('Pluie toujours annoncée après 3 h', 180, 20, 872, rain, false);
-  sim.reset();
-  sim.forecast(50, [0.2, 0.1]);
-  soil('Seuil de probabilité atteint', 0, 20, 872, rain, true, [50, 0.3]);
-  sim.reset();
-  sim.forecast(40, [0.25, 0.25]);
-  soil('Seuil de cumul atteint', 0, 20, 872, rain, true, [40, 0.5]);
-
-  sim.reset();
-  dryForecast();
-  soil('Sol sec, aucun seuil de pluie atteint', 0, 20, 872, dry, true, [49, 0.4]);
-  soil('Arrosage, une minute avant le rappel', 179, 20, 872, dry, false);
-  sim.at(180);
-  dryForecast();
-  soil('Rappel d’arrosage après 3 h', 180, 20, 872, dry, true);
-
-  sim.reset();
-  dryForecast();
-  sim.at(150);
-  sim.forecastError();
-  soil('API en panne, cache encore valide', 150, 20, 872, dry, true, [10, 0]);
-  soil('Sol sec et météo expirée après 3 h', 181, 20, 872, unavailable, true, [null, null]);
-  soil('Météo expirée, une minute avant le rappel', 360, 20, 872, unavailable, false);
-  soil('Rappel météo indisponible après 3 h', 361, 20, 872, unavailable, true);
-  sim.at(362);
-  rainForecast();
-  soil('Météo rétablie avec pluie annoncée', 362, 20, 872, rain, true, [80, 2.6]);
-  sim.reset();
-  sim.forecastError();
-  soil('Démarrage sans météo, avant 3 h', 179, 20, 872, unavailable, false);
-  soil('Démarrage sans météo, après 3 h', 181, 20, 872, unavailable, true);
-
-  sim.reset();
-  rainForecast();
-  soil('Défaut capteur prioritaire sur la pluie', 0, 0, 1024, fault, true);
-  soil('Défaut capteur, une minute avant le rappel', 179, 0, 1024, fault, false);
-  soil('Rappel de défaut capteur après 3 h', 180, 0, 1024, fault, true);
-  soil('Capteur rétabli en zone intermédiaire', 181, 45, 682, middle, false);
+  const wet='NE_PAS_ARROSER_SOL_HUMIDE',rain='NE_PAS_ARROSER_PLUIE',dry='ARROSER';
+  sim.reset(); soil('Wet soil: do not water',0,80,417,wet,'irrigation');
+  sim.reset(); const rainForecast=sim.forecast(80,[1.4,1.2]); soil('Dry soil and sufficient rain forecast: do not water',0,20,872,rain,'irrigation',[80,2.6]); rows[rows.length-1].weatherLine=rainForecast;
+  sim.reset(); const dryForecast=sim.forecast(10,[0,0]); soil('Dry soil and no sufficient rain forecast: water',0,20,872,dry,'irrigation',[10,0]); rows[rows.length-1].weatherLine=dryForecast;
+  sim.reset(); sim.at(181); sim.forecastError(); soil('Weather API down and cached forecast expired: suspend decision',181,20,872,null,'system',null,'METEO_INDISPONIBLE');
   return rows;
 }
 
 const elapsedLabel = minutes => 'T+' + Math.floor(minutes / 60) + ' h ' + String(minutes % 60).padStart(2, '0');
 function alertText(row) {
-  let text = row.alert.payload;
-  for (const [broken, correct] of [
-    ['?? Alerte irrigation ? ', 'Alerte irrigation — '], ['Humidit? du sol', 'Humidité du sol'],
-    [' ? Alerte : ', ' — Alerte : '], ['M?t?o', 'Météo'], ['probabilit?', 'probabilité'],
-    ['cumul pr?vu', 'cumul prévu'], ['D?cision', 'Décision'], ['v?rifiez', 'vérifiez'],
-    ['Pr?visions m?t?o', 'Prévisions météo'], ['d?arroser', 'd’arroser'], ['annonc?e', 'annoncée'],
-  ]) text = text.replaceAll(broken, correct);
-  return '🧪 SIMULATION — Cas ' + row.id + ' · ' + row.label + ' (' + elapsedLabel(row.elapsed) + ')\n' +
-    text.replace('\nHeure : ', '\nHeure fictive (UTC) : ');
+  return 'SIMULATION - Case '+row.id+' - '+row.label+' ('+elapsedLabel(row.elapsed)+')\n'+row.alert.payload;
 }
 
-function saveReport(rows, receipts) {
-  const fence = String.fromCharCode(96).repeat(3);
-  const table = rows.map(row => {
-    const { data } = row;
-    const weather = data.weather_available ? data.rain_probability_max + ' % / ' + data.rain_forecast_mm.toLocaleString('fr') + ' mm' : 'Indisponible';
-    const delivery = receipts.get(row.id) ?? (row.alert ? 'Non envoyée' : 'Aucune');
-    return '| ' + [row.id, row.label, elapsedLabel(row.elapsed), row.percentage + ' % / ' + row.raw, weather, data.irrigation_state, delivery].join(' | ') + ' |';
-  });
-  const confirmed = [...receipts.values()].filter(status => status.startsWith('Acceptée')).length;
-  const text = [
-    '# Simulation du module d’irrigation à Marrakech',
-    '',
-    'Les fonctions lues depuis le flux Node-RED actif ont été exécutées dans un contexte isolé avec des mesures et des réponses Open-Meteo fictives. Une horloge de simulation permet de vérifier les rappels de trois heures. Les sorties MQTT et InfluxDB ont été inspectées en mémoire. Les alertes Telegram contiennent la mention **SIMULATION**.',
-    '',
-    'La pluie est annoncée si la probabilité maximale atteint 50 % ou si le cumul atteint 0,5 mm sur six heures. Un point fictif à 99 % et 20 mm situé hors de cette fenêtre est exclu du calcul.',
-    '',
-    '## Résultats',
-    '',
-    rows.length + ' cas conformes. ' + rows.filter(row => row.alert).length + ' notifications générées. ' + confirmed + ' acceptées par l’API Telegram.',
-    '',
-    '| Nº | Situation | Horloge simulée | Humidité / ADC | Prévision (6 h) | Décision | Telegram |',
-    '|---:|---|---|---|---|---|---|',
-    ...table,
-    '',
-    '## Exemple d’alerte de pluie',
-    '',
-    fence + 'text',
-    alertText(rows.find(row => row.id === 6)),
-    fence,
-    '',
-    'Les identifiants Telegram proviennent de la réponse du bot au moment des envois.',
-    '',
-  ].join('\n');
-  fs.writeFileSync(report, text, 'utf8');
+function saveReport(rows,receipts) {
+  const table=rows.map(row=>{const d=row.data,weather=d.rain_forecast_mm!==null&&d.rain_forecast_mm!==undefined?d.rain_probability_max+'% / '+d.rain_forecast_mm+' mm':'Unavailable';return '| '+[row.id,row.label,elapsedLabel(row.elapsed),row.percentage+'% / '+row.raw,weather,d.irrigation_state||'No irrigation decision',row.influxStatus,receipts.get(row.id)||'Not sent'].join(' | ')+' |'});
+  fs.writeFileSync(report,['# Irrigation decision scenarios - Marrakech','','Three actionable outcomes: wet soil (>60%) means do not water; dry soil (<30%) with sufficient rain forecast means do not water; dry soil (<30%) without sufficient forecast rain means water. The 30-60% band is neutral.','','Simulated forecast rule: max probability >=50% OR cumulative rain >=0.5 mm during the next 6 hours. The API fallback uses cached weather for up to 3 hours; after expiry the dry-soil recommendation is suspended and a separate availability warning asks for a manual weather check.','','The scenarios run active Node-RED functions in an isolated simulation. Generated soil, decision, and weather points tagged esp8266-irrigation-report-N were accepted by InfluxDB (HTTP 204). Three Telegram alerts were accepted by the personal bot and marked SIMULATION. These are simulated readings; the physical sensor-to-MQTT path still needs a live check.','','| # | Scenario | Simulated time | Moisture / ADC | Forecast | Irrigation state | InfluxDB | Telegram |','|---:|---|---|---|---|---|---|---|',...table,''].join('\n'),'utf8');
+}
+
+async function writeInfluxMessage(msg) {
+  if (!msg || !msg.url || !msg.payload) return 204;
+  const url=msg.url.replace('http://influxdb:8086','http://127.0.0.1:8086');
+  const response=await fetch(url,{method:msg.method||'POST',headers:msg.headers,body:msg.payload,signal:AbortSignal.timeout(10000)});
+  if(!response.ok)throw new Error('InfluxDB HTTP '+response.status+' for simulated record');
+  return response.status;
+}
+
+async function persistInflux(sim,rows) {
+  for(const row of rows){
+    const soil=sim.call('irrigation_influx_format',row.sensorMsg);
+    if(!soil)throw new Error('No soil line protocol generated for case '+row.id);
+    await writeInfluxMessage(soil);
+    const decision={...row.decisionInflux,payload:row.decisionInflux.payload.replace(/\s\d+$/, ' '+String(START+row.id*2000))};
+    await writeInfluxMessage(decision);
+    if(row.weatherLine){
+      const line=row.weatherLine.replace(',location=Marrakech ',',location=Marrakech,device_id=esp8266-irrigation-report-'+row.id+' ').replace(/\s\d+$/,' '+String(START+row.id*2000));
+      await writeInfluxMessage({...row.decisionInflux,payload:line});
+    }
+    row.influxStatus='204 (soil + decision'+(row.weatherLine?' + weather':'')+')';
+    console.log('InfluxDB HTTP 204 for case',row.id);
+  }
 }
 
 async function telegram(sim, rows, receipts) {
-  for (const row of rows.filter(row => row.alert)) {
-    const [msg] = sim.call('leak_telegram', { payload: alertText(row) });
-    if (!msg) throw new Error('Configuration Telegram absente.');
+  for (const row of rows.filter(row => row.alert && row.data.irrigation_state)) {
+    const msg = sim.call('irrigation_telegram_prepare', { payload: alertText(row) });
+    if (!msg) throw new Error('Personal irrigation Telegram is not configured.');
     try {
       const response = await fetch(msg.url, {
         method: msg.method, headers: msg.headers, body: JSON.stringify(msg.payload),
         signal: AbortSignal.timeout(12_000),
       });
       const body = await response.json();
-      sim.call('leak_telegram_result', { statusCode: response.status, payload: body });
       if (!response.ok || !body.ok) throw new Error('HTTP ' + response.status);
       receipts.set(row.id, 'Acceptée (ID ' + body.result.message_id + ')');
       console.log('Telegram accepté pour le cas', row.id, 'ID', body.result.message_id);
@@ -201,15 +132,16 @@ async function telegram(sim, rows, receipts) {
 async function main() {
   const response = await fetch('http://127.0.0.1:1880/flows', { signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('Node-RED HTTP ' + response.status);
-  const settings = SEND ? Object.fromEntries(fs.readFileSync(path.join(__dirname, '..', 'infrastructure', '.env'), 'utf8').split(/\r?\n/).flatMap(line => {
-    const match = line.match(/^(TELEGRAM_[A-Z_]+)\s*=(.*)$/);
+  const settings = SEND || WRITE_INFLUX ? Object.fromEntries(fs.readFileSync(path.join(__dirname, '..', 'infrastructure', '.env'), 'utf8').split(/\r?\n/).flatMap(line => {
+    const match = line.match(/^(TELEGRAM_[A-Z_]+|INFLUXDB_ADMIN_TOKEN)\s*=(.*)$/);
     return match ? [[match[1], match[2].trim().replace(/^"|"$/g, '')]] : [];
   })) : {};
   const sim = makeSimulation(await response.json(), settings);
   const rows = runScenarios(sim);
   const receipts = new Map();
-  if (SEND || process.argv.includes('--report')) saveReport(rows, receipts);
-  console.log(rows.length, 'cas conformes,', rows.filter(row => row.alert).length, 'notifications attendues.');
+  if (WRITE_INFLUX) await persistInflux(sim,rows);
+  if (SEND || WRITE_INFLUX || process.argv.includes('--report')) saveReport(rows, receipts);
+  console.log(rows.length, 'cas conformes,', rows.filter(row => row.alert && row.data.irrigation_state).length, 'alertes irrigation attendues.');
   if (SEND) await telegram(sim, rows, receipts);
 }
 

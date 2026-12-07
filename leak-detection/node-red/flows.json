@@ -246,50 +246,9 @@
     "y": 240,
     "wires": [
       [
-        "irrigation_influx_write"
+        "irrigation_influx_retry_queue"
       ]
     ]
-  },
-  {
-    "id": "irrigation_influx_write",
-    "type": "http request",
-    "z": "f6f2187d.f17ca8",
-    "name": "Write irrigation point to InfluxDB",
-    "method": "use",
-    "ret": "txt",
-    "paytoqs": "ignore",
-    "url": "",
-    "tls": "",
-    "persist": false,
-    "proxy": "",
-    "insecureHTTPParser": false,
-    "authType": "",
-    "senderr": false,
-    "headers": [],
-    "x": 870,
-    "y": 180,
-    "wires": [
-      [
-        "irrigation_influx_debug"
-      ]
-    ]
-  },
-  {
-    "id": "irrigation_influx_debug",
-    "type": "debug",
-    "z": "f6f2187d.f17ca8",
-    "name": "InfluxDB irrigation write result",
-    "active": true,
-    "tosidebar": true,
-    "console": false,
-    "tostatus": false,
-    "complete": "payload",
-    "targetType": "msg",
-    "statusVal": "",
-    "statusType": "auto",
-    "x": 1090,
-    "y": 180,
-    "wires": []
   },
   {
     "id": "leak_flow_in",
@@ -665,7 +624,7 @@
     "y": 500,
     "wires": [
       [
-        "leak_influx_write"
+        "leak_influx_retry_queue"
       ]
     ]
   },
@@ -684,7 +643,7 @@
     "y": 560,
     "wires": [
       [
-        "leak_influx_write"
+        "leak_influx_retry_queue"
       ]
     ]
   },
@@ -703,50 +662,9 @@
     "y": 620,
     "wires": [
       [
-        "leak_influx_write"
+        "leak_influx_retry_queue"
       ]
     ]
-  },
-  {
-    "id": "leak_influx_write",
-    "type": "http request",
-    "z": "leak_tab",
-    "name": "Write leak point to InfluxDB",
-    "method": "use",
-    "ret": "txt",
-    "paytoqs": "ignore",
-    "url": "",
-    "tls": "",
-    "persist": false,
-    "proxy": "",
-    "insecureHTTPParser": false,
-    "authType": "",
-    "senderr": false,
-    "headers": [],
-    "x": 760,
-    "y": 560,
-    "wires": [
-      [
-        "leak_influx_debug"
-      ]
-    ]
-  },
-  {
-    "id": "leak_influx_debug",
-    "type": "debug",
-    "z": "leak_tab",
-    "name": "Influx write HTTP status",
-    "active": true,
-    "tosidebar": true,
-    "console": false,
-    "tostatus": false,
-    "complete": "statusCode",
-    "targetType": "msg",
-    "statusVal": "",
-    "statusType": "auto",
-    "x": 980,
-    "y": 560,
-    "wires": []
   },
   {
     "id": "irrigation_weather_poll",
@@ -837,7 +755,7 @@
     "y": 700,
     "wires": [
       [
-        "irrigation_weather_write"
+        "irrigation_influx_retry_queue"
       ]
     ]
   },
@@ -848,8 +766,7 @@
     "name": "Erreurs m?t?o",
     "scope": [
       "irrigation_weather_http",
-      "irrigation_weather_cache",
-      "irrigation_weather_write"
+      "irrigation_weather_cache"
     ],
     "uncaught": false,
     "x": 700,
@@ -883,8 +800,8 @@
     "type": "function",
     "z": "f6f2187d.f17ca8",
     "name": "D?cision irrigation + alertes",
-    "func": "if (msg.topic !== \"ma'a/site01/sensors/soil\") return null;\nconst p0=msg.payload||{};let p=p0;if(typeof p===\"string\"){try{p=JSON.parse(p)}catch(e){node.warn(\"Invalid soil MQTT JSON\");return [null,null,null]}}const d=p.data||p;const pct=Number(d.soil_moisture??d.soil_pct);const raw=Number(d.soil_raw);const bool=v=>v===true||String(v).toLowerCase()===\"true\";const fault=bool(d.soil_fault)||!Number.isFinite(pct)||pct<0||pct>100||(Number.isFinite(raw)&&(raw<=5||raw>=1018));const alert=bool(d.alert)||fault||(Number.isFinite(pct)&&pct<30);const soilState=String(d.soil_state||(pct>60?\"humide\":pct<30?\"sec\":\"intermediaire\"));const now=Date.now();const weather=flow.get(\"irrigationWeather\");const weatherStarted=flow.get(\"irrigationWeatherStartedAt\")||now;const weatherAgeMs=weather?now-weather.fetchedAt:now-weatherStarted;const weatherAvailable=!!weather&&weatherAgeMs<=3*60*60*1000;const rainWindowHours=6;let maxProb=null;let rainMm=0;let forecastSamples=0;if(weatherAvailable){const until=now+rainWindowHours*60*60*1000;for(let i=0;i<weather.time.length;i++){const t=Date.parse(weather.time[i]+\"Z\");if(!Number.isFinite(t)||t<now||t>until)continue;const pr=Number(weather.probability[i]);const mm=Number(weather.precipitation[i]);if(Number.isFinite(pr)){maxProb=maxProb===null?pr:Math.max(maxProb,pr);forecastSamples++;}if(Number.isFinite(mm))rainMm+=mm;}if(forecastSamples===0)maxProb=0;}let state,reason,suppressWeatherNotice=false;if(fault){state=\"CAPTEUR_HORS_PLAGE\";reason=\"Capteur hors plage : v?rifiez le branchement.\";}else if(pct>60){state=\"NE_PAS_ARROSER_SOL_HUMIDE\";reason=\"Sol humide (> 60 %) : ne pas arroser.\";}else if(pct<30){if(!weatherAvailable){state=\"METEO_INDISPONIBLE\";reason=\"Pr?visions m?t?o indisponibles depuis plus de 3 h : v?rifiez la m?t?o avant d?arroser.\";suppressWeatherNotice=weatherAgeMs<3*60*60*1000;}else if((maxProb!==null&&maxProb>=50)||rainMm>=0.5){state=\"NE_PAS_ARROSER_PLUIE\";reason=\"Sol sec (< 30 %) mais pluie annonc?e : ne pas arroser.\";}else{state=\"ARROSER\";reason=\"Sol sec (< 30 %) et aucune pluie annonc?e : il faut arroser.\";}}else{state=\"ZONE_INTERMEDIAIRE\";reason=\"Zone interm?diaire (30 ? 60 %) : aucun message.\";}const previous=flow.get(\"irrigationDecisionState\");const changed=state!==previous;flow.set(\"irrigationDecisionState\",state);const reminderStates=[\"ARROSER\",\"METEO_INDISPONIBLE\",\"CAPTEUR_HORS_PLAGE\"];const lastNotifiedState=flow.get(\"irrigationLastNotifiedState\");const lastNotifiedAt=flow.get(\"irrigationLastNotifiedAt\")||0;let notify=false;if(state!==\"ZONE_INTERMEDIAIRE\"&&!suppressWeatherNotice){if(changed)notify=true;else if(reminderStates.includes(state)&&(lastNotifiedState!==state||now-lastNotifiedAt>=3*60*60*1000))notify=true;}const probability=maxProb===null?null:Math.round(maxProb);const mm=Math.round(rainMm*100)/100;const timestamp=new Date(now).toISOString();const device=p.device_id||\"esp8266-irrigation-01\";const weatherLine=weatherAvailable?\"M?t?o Marrakech, prochaines \"+rainWindowHours+\" h : probabilit? maximale \"+(probability===null?\"inconnue\":probability+\" %\")+\", cumul pr?vu \"+mm+\" mm.\":\"M?t?o indisponible depuis environ \"+Math.max(0,Math.floor(weatherAgeMs/3600000))+\" h.\";const result={device_id:device,module:\"irrigation\",timestamp,data:{soil_moisture:pct,soil_raw:Number.isFinite(raw)?raw:null,soil_state:soilState,soil_fault:fault,alert:alert,irrigation_state:state,weather_available:weatherAvailable,rain_probability_max:probability,rain_forecast_mm:weatherAvailable?mm:null,forecast_window_hours:rainWindowHours,decision_reason:reason}};let mqttMsg={topic:\"ma'a/site01/irrigation/decision\",payload:JSON.stringify(result),qos:1,retain:false};const slash=String.fromCharCode(92);const escTag=v=>{let s=String(v).split(slash).join(slash+slash);for(const ch of [\",\",\"=\",\" \"])s=s.split(ch).join(slash+ch);return s};const escStr=v=>{let s=String(v).split(slash).join(slash+slash);const quote=String.fromCharCode(34);s=s.split(quote).join(slash+quote).split(String.fromCharCode(10)).join(\" \").split(String.fromCharCode(13)).join(\" \");return s};const fields=[];if(Number.isFinite(pct))fields.push(\"soil_moisture=\"+pct);if(Number.isFinite(raw))fields.push(\"soil_raw=\"+raw);fields.push(\"soil_fault=\"+fault,\"alert=\"+alert,\"weather_available=\"+weatherAvailable);if(probability!==null)fields.push(\"rain_probability_max=\"+probability);if(weatherAvailable)fields.push(\"rain_forecast_mm=\"+mm);fields.push(\"forecast_window_hours=\"+rainWindowHours+\"i\",\"soil_state=\\\"\"+escStr(soilState)+\"\\\"\",\"irrigation_state=\\\"\"+escStr(state)+\"\\\"\",\"decision_reason=\\\"\"+escStr(reason)+\"\\\"\");const influxMsg={method:\"POST\",url:\"http://influxdb:8086/api/v2/write?org=maa&bucket=water_management&precision=ms\",headers:{Authorization:\"Token \"+env.get(\"INFLUXDB_ADMIN_TOKEN\"),\"Content-Type\":\"text/plain; charset=utf-8\"},payload:\"irrigation_decision,site=site01,module=irrigation,device_id=\"+escTag(device)+\" \"+fields.join(\",\")+\" \"+String(now)};let telegramMsg=null;if(notify){const pctText=Number.isFinite(pct)?Math.round(pct)+\" %\":\"inconnue\";const rawText=Number.isFinite(raw)?String(raw):\"inconnue\";const text=\"?? Alerte irrigation ? \"+state+\"\\nLieu : Marrakech, Maroc\\nHumidit? du sol : \"+pctText+\" (\"+soilState+\")\\nValeur brute du capteur : \"+rawText+\"\\nCapteur hors plage : \"+(fault?\"oui\":\"non\")+\" ? Alerte : \"+(alert?\"oui\":\"non\")+\"\\n\"+weatherLine+\"\\nD?cision : \"+reason+\"\\nHeure : \"+timestamp;telegramMsg={payload:text};flow.set(\"irrigationLastNotifiedState\",state);flow.set(\"irrigationLastNotifiedAt\",now);}return [mqttMsg,influxMsg,telegramMsg];",
-    "outputs": 3,
+    "func": "if(msg.topic!==\"ma'a/site01/sensors/soil\")return null;\nlet p=msg.payload||{};if(typeof p===\"string\"){try{p=JSON.parse(p)}catch(x){node.warn(\"Invalid soil JSON\");return [null,null,null,null]}}\nconst d=p.data||p,pct=Number(d.soil_moisture??d.soil_pct),raw=Number(d.soil_raw),now=Date.now(),weather=flow.get(\"irrigationWeather\"),started=flow.get(\"irrigationWeatherStartedAt\")||now,age=weather?now-weather.fetchedAt:now-started,available=!!weather&&age<=10800000,hours=6;\nlet prob=null,mm=0,samples=0;if(available){const until=now+hours*3600000;for(let i=0;i<weather.time.length;i++){const t=Date.parse(weather.time[i]+\"Z\");if(!Number.isFinite(t)||t<now||t>until)continue;const pr=Number(weather.probability[i]),rain=Number(weather.precipitation[i]);if(Number.isFinite(pr)){prob=prob===null?pr:Math.max(prob,pr);samples++}if(Number.isFinite(rain))mm+=rain}if(!samples)prob=0}\nconst device=p.device_id||\"esp8266-irrigation-01\",timestamp=new Date(now).toISOString(),valid=Number.isFinite(pct)&&pct>=0&&pct<=100&&d.soil_fault!==true&&String(d.soil_fault).toLowerCase()!==\"true\";\nlet state=null,reason=\"No irrigation action: soil is in the 30-60% neutral range.\",system=\"OK\",notice=null,alert=false;\nif(!valid){system=\"INVALID_SENSOR_DATA\";reason=\"Invalid reading; no irrigation recommendation.\"}\nelse if(pct>60){state=\"NE_PAS_ARROSER_SOL_HUMIDE\";reason=\"Wet soil (>60%): do not water.\";alert=true}\nelse if(pct<30){if(!available){system=\"METEO_INDISPONIBLE\";reason=\"Weather unavailable: irrigation decision paused; check weather manually.\";const sent=flow.get(\"irrigationSystemNoticeAt\")||0;if(age>=10800000&&(flow.get(\"irrigationSystemState\")!==system||now-sent>=10800000)){notice=\"WEATHER SERVICE BACKUP - Marrakech\\nSoil: \"+Math.round(pct)+\"% (dry).\\nOpen-Meteo is unavailable and the cached forecast is older than 3 hours.\\nIrrigation decision paused: check the weather manually before watering.\\nTime: \"+timestamp;flow.set(\"irrigationSystemNoticeAt\",now)}}else if((prob!==null&&prob>=50)||mm>=0.5){state=\"NE_PAS_ARROSER_PLUIE\";reason=\"Dry soil (<30%) but sufficient rain is forecast: do not water.\";alert=true}else{state=\"ARROSER\";reason=\"Dry soil (<30%) and no sufficient rain is forecast: water.\";alert=true}}\nflow.set(\"irrigationSystemState\",system);const previous=flow.get(\"irrigationDecisionState\"),changed=state!==previous;flow.set(\"irrigationDecisionState\",state);const last=flow.get(\"irrigationLastNotifiedAt\")||0,notify=!!state&&(changed||(state===\"ARROSER\"&&now-last>=10800000)),probOut=prob===null?null:Math.round(prob),rainOut=Math.round(mm*100)/100;\nconst wx=available?\"Marrakech forecast (6h): max rain probability \"+(probOut===null?\"unknown\":probOut+\"%\")+\", total \"+rainOut+\" mm.\":\"Forecast unavailable.\";\nconst result={device_id:device,module:\"irrigation\",timestamp,data:{soil_moisture:pct,soil_raw:Number.isFinite(raw)?raw:null,soil_state:String(d.soil_state||\"unknown\"),soil_fault:!valid,alert,system_status:system,irrigation_state:state,rain_probability_max:probOut,rain_forecast_mm:available?rainOut:null,weather_available:available,forecast_window_hours:hours,decision_reason:reason}};\nconst mqtt={topic:\"ma'a/site01/irrigation/decision\",payload:JSON.stringify(result),qos:1,retain:false};const tag=v=>String(v).replace(/\\\\/g,\"\\\\\\\\\").replace(/,/g,\"\\\\,\").replace(/=/g,\"\\\\=\").replace(/ /g,\"\\\\ \");const str=v=>String(v).replace(/\\\\/g,\"\\\\\\\\\").replace(/\"/g,'\\\\\"').replace(/\\r?\\n/g,\" \");\nconst fields=[];if(Number.isFinite(pct))fields.push(\"soil_moisture=\"+pct);if(Number.isFinite(raw))fields.push(\"soil_raw=\"+raw);fields.push(\"alert=\"+alert,\"weather_available=\"+available,\"system_status=\\\"\"+str(system)+\"\\\"\");if(state)fields.push(\"irrigation_state=\\\"\"+state+\"\\\"\");if(probOut!==null)fields.push(\"rain_probability_max=\"+probOut);if(available)fields.push(\"rain_forecast_mm=\"+rainOut);fields.push(\"forecast_window_hours=\"+hours+\"i\",\"decision_reason=\\\"\"+str(reason)+\"\\\"\");\nconst influx={method:\"POST\",url:\"http://influxdb:8086/api/v2/write?org=maa&bucket=water_management&precision=ms\",headers:{Authorization:\"Token \"+env.get(\"INFLUXDB_ADMIN_TOKEN\"),\"Content-Type\":\"text/plain; charset=utf-8\"},payload:\"irrigation_decision,site=site01,module=irrigation,device_id=\"+tag(device)+\" \"+fields.join(\",\")+\" \"+now};let alertMsg=null;if(notify){const title=state===\"ARROSER\"?\"ARROSER\":state===\"NE_PAS_ARROSER_PLUIE\"?\"DO NOT WATER - RAIN FORECAST\":\"DO NOT WATER - WET SOIL\";alertMsg={payload:\"IRRIGATION ALERT - \"+title+\"\\nLocation: Marrakech, Morocco\\nSoil moisture: \"+Math.round(pct)+\"% (ADC \"+(Number.isFinite(raw)?raw:\"unknown\")+\")\\n\"+wx+\"\\nDecision: \"+reason+\"\\nTime: \"+timestamp};flow.set(\"irrigationLastNotifiedAt\",now)}return [mqtt,influx,alertMsg,notice?{payload:notice}:null];",
+    "outputs": 4,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
@@ -897,10 +814,13 @@
         "irrigation_decision_mqtt_out"
       ],
       [
-        "irrigation_decision_write"
+        "irrigation_influx_retry_queue"
       ],
       [
-        "leak_telegram"
+        "irrigation_telegram_prepare"
+      ],
+      [
+        "irrigation_telegram_prepare"
       ]
     ]
   },
@@ -923,54 +843,12 @@
     "wires": []
   },
   {
-    "id": "irrigation_decision_write",
-    "type": "http request",
-    "z": "f6f2187d.f17ca8",
-    "name": "Enregistrer d?cision dans InfluxDB",
-    "method": "use",
-    "ret": "txt",
-    "paytoqs": "ignore",
-    "url": "",
-    "tls": "",
-    "persist": false,
-    "proxy": "",
-    "insecureHTTPParser": false,
-    "authType": "",
-    "senderr": false,
-    "headers": [],
-    "x": 1020,
-    "y": 500,
-    "wires": [
-      [
-        "irrigation_decision_debug"
-      ]
-    ]
-  },
-  {
-    "id": "irrigation_decision_debug",
-    "type": "debug",
-    "z": "f6f2187d.f17ca8",
-    "name": "R?sultat ?criture d?cision",
-    "active": true,
-    "tosidebar": true,
-    "console": false,
-    "tostatus": false,
-    "complete": "statusCode",
-    "targetType": "msg",
-    "statusVal": "",
-    "statusType": "auto",
-    "x": 1280,
-    "y": 500,
-    "wires": []
-  },
-  {
     "id": "irrigation_decision_catch",
     "type": "catch",
     "z": "f6f2187d.f17ca8",
     "name": "Erreurs d?cision irrigation",
     "scope": [
       "irrigation_decision_engine",
-      "irrigation_decision_write",
       "irrigation_decision_mqtt_out"
     ],
     "uncaught": false,
@@ -1000,10 +878,121 @@
     "wires": []
   },
   {
-    "id": "irrigation_weather_write",
+    "id": "irrigation_telegram_prepare",
+    "type": "function",
+    "z": "f6f2187d.f17ca8",
+    "name": "Preparer Telegram irrigation (bot personnel commun)",
+    "func": "const token=env.get(\"TELEGRAM_BOT_TOKEN\"),chat=env.get(\"TELEGRAM_CHAT_ID\"),text=String(msg.payload||\"\");if(!text)return null;if(!token||!chat){node.warn(\"Telegram irrigation non configur? : renseignez TELEGRAM_BOT_TOKEN et TELEGRAM_CHAT_ID dans infrastructure/.env\");return null}msg.method=\"POST\";msg.url=`https://api.telegram.org/bot${token}/sendMessage`;msg.headers={\"content-type\":\"application/json\"};msg.payload={chat_id:chat,text};return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1020,
+    "y": 640,
+    "wires": [
+      [
+        "irrigation_telegram_http"
+      ]
+    ]
+  },
+  {
+    "id": "irrigation_telegram_http",
     "type": "http request",
     "z": "f6f2187d.f17ca8",
-    "name": "Enregistrer pr?visions dans InfluxDB",
+    "name": "Envoyer Telegram irrigation",
+    "method": "use",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 1280,
+    "y": 640,
+    "wires": [
+      [
+        "irrigation_telegram_debug"
+      ]
+    ]
+  },
+  {
+    "id": "irrigation_telegram_debug",
+    "type": "debug",
+    "z": "f6f2187d.f17ca8",
+    "name": "R?sultat Telegram irrigation",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 1510,
+    "y": 640,
+    "wires": []
+  },
+  {
+    "id": "irrigation_retry_tick",
+    "type": "inject",
+    "z": "f6f2187d.f17ca8",
+    "name": "Influx retry timer (5s)",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "_influxRetryMode",
+        "v": "tick",
+        "vt": "str"
+      }
+    ],
+    "repeat": "5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "2",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 950,
+    "y": 790,
+    "wires": [
+      [
+        "irrigation_influx_retry_queue"
+      ]
+    ]
+  },
+  {
+    "id": "irrigation_influx_retry_queue",
+    "type": "function",
+    "z": "f6f2187d.f17ca8",
+    "name": "Persistent Influx retry queue",
+    "func": "const STORE = \"influxRetry\";\nconst KEY = \"queue\";\nconst MAX_ITEMS = 5000;\nconst LEASE_MS = 60000;\nfunction status(queue, fill) { node.status({fill: fill || (queue.length ? \"yellow\" : \"green\"), shape: queue.length ? \"dot\" : \"ring\", text: \"Influx pending: \" + queue.length}); }\nfunction sendDue(queue) {\n  const now = Date.now();\n  const inflight = context.get(\"_influxRetryInFlight\");\n  if (inflight && now - inflight.startedAt < LEASE_MS) { status(queue); return; }\n  if (inflight) { context.set(\"_influxRetryInFlight\", null); node.warn(\"Influx write acknowledgement timed out; retrying the durable queue.\"); }\n  const item = queue.find((entry) => entry.nextAttemptAt <= now);\n  if (!item) { status(queue); return; }\n  const token = env.get(\"INFLUXDB_ADMIN_TOKEN\");\n  if (!token) { status(queue, \"red\"); node.warn(\"INFLUXDB_ADMIN_TOKEN is missing; queued writes are retained.\"); return; }\n  context.set(\"_influxRetryInFlight\", {id: item.id, startedAt: now});\n  node.send({_influxRetryMode: \"result\", _influxRetryId: item.id, method: \"POST\", url: \"http://influxdb:8086/api/v2/write?org=maa&bucket=water_management&precision=\" + item.precision, headers: {Authorization: \"Token \" + token, \"Content-Type\": \"text/plain; charset=utf-8\"}, payload: item.lineProtocol});\n  status(queue, \"yellow\");\n}\nfunction finish() {\n  const jobs = context.get(\"_influxRetryJobs\") || [];\n  if (jobs.length) { setTimeout(processNext, 0); } else { context.set(\"_influxRetryBusy\", false); }\n}\nfunction loadQueue(callback) { context.get(KEY, STORE, function(err, value) { callback(err, Array.isArray(value) ? value : []); }); }\nfunction saveQueue(queue, callback) { context.set(KEY, queue, STORE, callback); }\nfunction processNext() {\n  const jobs = context.get(\"_influxRetryJobs\") || [];\n  const job = jobs.shift();\n  context.set(\"_influxRetryJobs\", jobs);\n  if (!job) { context.set(\"_influxRetryBusy\", false); return; }\n  const mode = job._influxRetryMode || (job.error && job._influxRetryId ? \"result\" : \"enqueue\");\n  loadQueue(function(loadErr, queue) {\n    if (loadErr) { node.status({fill: \"red\", shape: \"ring\", text: \"Influx queue read error\"}); node.error(\"Persistent Influx queue read failed: \" + loadErr.message, job); finish(); return; }\n    if (mode === \"tick\") { sendDue(queue); finish(); return; }\n    if (mode === \"result\") {\n      const index = queue.findIndex((entry) => entry.id === job._influxRetryId);\n      if (index < 0) { const current = context.get(\"_influxRetryInFlight\"); if (current && current.id === job._influxRetryId) context.set(\"_influxRetryInFlight\", null); sendDue(queue); finish(); return; }\n      const statusCode = Number(job.statusCode) || 0;\n      if (statusCode >= 200 && statusCode < 300) {\n        queue.splice(index, 1);\n        saveQueue(queue, function(saveErr) { if (saveErr) { node.status({fill: \"red\", shape: \"ring\", text: \"Influx queue save error\"}); node.error(\"Persistent Influx queue acknowledgement save failed: \" + saveErr.message, job); } else { status(queue); } context.set(\"_influxRetryInFlight\", null); if (!saveErr) sendDue(queue); finish(); });\n      } else {\n        const item = queue[index];\n        const delay = Math.min(300000, 1000 * Math.pow(2, Math.min(item.attempts || 0, 8)));\n        item.attempts = (item.attempts || 0) + 1;\n        item.nextAttemptAt = Date.now() + delay;\n        item.lastError = job.error && job.error.message ? String(job.error.message).slice(0, 180) : \"HTTP \" + statusCode;\n        saveQueue(queue, function(saveErr) { if (saveErr) { node.status({fill: \"red\", shape: \"ring\", text: \"Influx queue save error\"}); node.error(\"Persistent Influx retry state save failed: \" + saveErr.message, job); } else { status(queue, \"yellow\"); } context.set(\"_influxRetryInFlight\", null); if (!saveErr) sendDue(queue); finish(); });\n      }\n      return;\n    }\n    const line = Buffer.isBuffer(job.payload) ? job.payload.toString(\"utf8\") : String(job.payload == null ? \"\" : job.payload);\n    const precisionMatch = String(job.url || \"\").match(/[?&]precision=([^&]+)/);\n    const precision = precisionMatch ? precisionMatch[1] : \"ns\";\n    if (!line || line.length > 4096) { node.warn(\"Empty or oversized Influx line rejected before queueing.\"); finish(); return; }\n    if (queue.some((entry) => entry.lineProtocol === line && entry.precision === precision)) { sendDue(queue); finish(); return; }\n    if (queue.length >= MAX_ITEMS) { node.status({fill: \"red\", shape: \"ring\", text: \"Influx queue full\"}); node.error(\"Persistent Influx queue reached its \" + MAX_ITEMS + \" item limit; newest point dropped.\", job); finish(); return; }\n    queue.push({id: Date.now().toString(36) + \"-\" + Math.random().toString(36).slice(2, 10), lineProtocol: line, precision: precision, createdAt: Date.now(), attempts: 0, nextAttemptAt: Date.now()});\n    saveQueue(queue, function(saveErr) { if (saveErr) { node.status({fill: \"red\", shape: \"ring\", text: \"Influx queue save error\"}); node.error(\"Persistent Influx queue write failed: \" + saveErr.message, job); } else { status(queue, \"yellow\"); sendDue(queue); } finish(); });\n  });\n}\nconst jobs = context.get(\"_influxRetryJobs\") || [];\njobs.push(msg);\ncontext.set(\"_influxRetryJobs\", jobs);\nif (context.get(\"_influxRetryBusy\")) return null;\ncontext.set(\"_influxRetryBusy\", true);\nprocessNext();\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1200,
+    "y": 790,
+    "wires": [
+      [
+        "irrigation_influx_retry_http"
+      ]
+    ]
+  },
+  {
+    "id": "irrigation_influx_retry_http",
+    "type": "http request",
+    "z": "f6f2187d.f17ca8",
+    "name": "Retry InfluxDB write",
     "method": "use",
     "ret": "txt",
     "paytoqs": "ignore",
@@ -1015,19 +1004,20 @@
     "authType": "",
     "senderr": false,
     "headers": [],
-    "x": 1290,
-    "y": 700,
+    "x": 1470,
+    "y": 790,
     "wires": [
       [
-        "irrigation_weather_debug"
+        "irrigation_influx_retry_queue",
+        "irrigation_influx_retry_debug"
       ]
     ]
   },
   {
-    "id": "irrigation_weather_debug",
+    "id": "irrigation_influx_retry_debug",
     "type": "debug",
     "z": "f6f2187d.f17ca8",
-    "name": "R?sultat ?criture m?t?o",
+    "name": "Influx durable write status",
     "active": true,
     "tosidebar": true,
     "console": false,
@@ -1036,8 +1026,134 @@
     "targetType": "msg",
     "statusVal": "",
     "statusType": "auto",
-    "x": 1530,
-    "y": 700,
+    "x": 1730,
+    "y": 790,
     "wires": []
+  },
+  {
+    "id": "irrigation_influx_retry_catch",
+    "type": "catch",
+    "z": "f6f2187d.f17ca8",
+    "name": "Influx write network retry",
+    "scope": [
+      "irrigation_influx_retry_http"
+    ],
+    "uncaught": false,
+    "x": 1470,
+    "y": 850,
+    "wires": [
+      [
+        "irrigation_influx_retry_queue"
+      ]
+    ]
+  },
+  {
+    "id": "leak_retry_tick",
+    "type": "inject",
+    "z": "leak_tab",
+    "name": "Influx retry timer (5s)",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "_influxRetryMode",
+        "v": "tick",
+        "vt": "str"
+      }
+    ],
+    "repeat": "5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "2",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 950,
+    "y": 790,
+    "wires": [
+      [
+        "leak_influx_retry_queue"
+      ]
+    ]
+  },
+  {
+    "id": "leak_influx_retry_queue",
+    "type": "function",
+    "z": "leak_tab",
+    "name": "Persistent Influx retry queue",
+    "func": "const STORE = \"influxRetry\";\nconst KEY = \"queue\";\nconst MAX_ITEMS = 5000;\nconst LEASE_MS = 60000;\nfunction status(queue, fill) { node.status({fill: fill || (queue.length ? \"yellow\" : \"green\"), shape: queue.length ? \"dot\" : \"ring\", text: \"Influx pending: \" + queue.length}); }\nfunction sendDue(queue) {\n  const now = Date.now();\n  const inflight = context.get(\"_influxRetryInFlight\");\n  if (inflight && now - inflight.startedAt < LEASE_MS) { status(queue); return; }\n  if (inflight) { context.set(\"_influxRetryInFlight\", null); node.warn(\"Influx write acknowledgement timed out; retrying the durable queue.\"); }\n  const item = queue.find((entry) => entry.nextAttemptAt <= now);\n  if (!item) { status(queue); return; }\n  const token = env.get(\"INFLUXDB_ADMIN_TOKEN\");\n  if (!token) { status(queue, \"red\"); node.warn(\"INFLUXDB_ADMIN_TOKEN is missing; queued writes are retained.\"); return; }\n  context.set(\"_influxRetryInFlight\", {id: item.id, startedAt: now});\n  node.send({_influxRetryMode: \"result\", _influxRetryId: item.id, method: \"POST\", url: \"http://influxdb:8086/api/v2/write?org=maa&bucket=water_management&precision=\" + item.precision, headers: {Authorization: \"Token \" + token, \"Content-Type\": \"text/plain; charset=utf-8\"}, payload: item.lineProtocol});\n  status(queue, \"yellow\");\n}\nfunction finish() {\n  const jobs = context.get(\"_influxRetryJobs\") || [];\n  if (jobs.length) { setTimeout(processNext, 0); } else { context.set(\"_influxRetryBusy\", false); }\n}\nfunction loadQueue(callback) { context.get(KEY, STORE, function(err, value) { callback(err, Array.isArray(value) ? value : []); }); }\nfunction saveQueue(queue, callback) { context.set(KEY, queue, STORE, callback); }\nfunction processNext() {\n  const jobs = context.get(\"_influxRetryJobs\") || [];\n  const job = jobs.shift();\n  context.set(\"_influxRetryJobs\", jobs);\n  if (!job) { context.set(\"_influxRetryBusy\", false); return; }\n  const mode = job._influxRetryMode || (job.error && job._influxRetryId ? \"result\" : \"enqueue\");\n  loadQueue(function(loadErr, queue) {\n    if (loadErr) { node.status({fill: \"red\", shape: \"ring\", text: \"Influx queue read error\"}); node.error(\"Persistent Influx queue read failed: \" + loadErr.message, job); finish(); return; }\n    if (mode === \"tick\") { sendDue(queue); finish(); return; }\n    if (mode === \"result\") {\n      const index = queue.findIndex((entry) => entry.id === job._influxRetryId);\n      if (index < 0) { const current = context.get(\"_influxRetryInFlight\"); if (current && current.id === job._influxRetryId) context.set(\"_influxRetryInFlight\", null); sendDue(queue); finish(); return; }\n      const statusCode = Number(job.statusCode) || 0;\n      if (statusCode >= 200 && statusCode < 300) {\n        queue.splice(index, 1);\n        saveQueue(queue, function(saveErr) { if (saveErr) { node.status({fill: \"red\", shape: \"ring\", text: \"Influx queue save error\"}); node.error(\"Persistent Influx queue acknowledgement save failed: \" + saveErr.message, job); } else { status(queue); } context.set(\"_influxRetryInFlight\", null); if (!saveErr) sendDue(queue); finish(); });\n      } else {\n        const item = queue[index];\n        const delay = Math.min(300000, 1000 * Math.pow(2, Math.min(item.attempts || 0, 8)));\n        item.attempts = (item.attempts || 0) + 1;\n        item.nextAttemptAt = Date.now() + delay;\n        item.lastError = job.error && job.error.message ? String(job.error.message).slice(0, 180) : \"HTTP \" + statusCode;\n        saveQueue(queue, function(saveErr) { if (saveErr) { node.status({fill: \"red\", shape: \"ring\", text: \"Influx queue save error\"}); node.error(\"Persistent Influx retry state save failed: \" + saveErr.message, job); } else { status(queue, \"yellow\"); } context.set(\"_influxRetryInFlight\", null); if (!saveErr) sendDue(queue); finish(); });\n      }\n      return;\n    }\n    const line = Buffer.isBuffer(job.payload) ? job.payload.toString(\"utf8\") : String(job.payload == null ? \"\" : job.payload);\n    const precisionMatch = String(job.url || \"\").match(/[?&]precision=([^&]+)/);\n    const precision = precisionMatch ? precisionMatch[1] : \"ns\";\n    if (!line || line.length > 4096) { node.warn(\"Empty or oversized Influx line rejected before queueing.\"); finish(); return; }\n    if (queue.some((entry) => entry.lineProtocol === line && entry.precision === precision)) { sendDue(queue); finish(); return; }\n    if (queue.length >= MAX_ITEMS) { node.status({fill: \"red\", shape: \"ring\", text: \"Influx queue full\"}); node.error(\"Persistent Influx queue reached its \" + MAX_ITEMS + \" item limit; newest point dropped.\", job); finish(); return; }\n    queue.push({id: Date.now().toString(36) + \"-\" + Math.random().toString(36).slice(2, 10), lineProtocol: line, precision: precision, createdAt: Date.now(), attempts: 0, nextAttemptAt: Date.now()});\n    saveQueue(queue, function(saveErr) { if (saveErr) { node.status({fill: \"red\", shape: \"ring\", text: \"Influx queue save error\"}); node.error(\"Persistent Influx queue write failed: \" + saveErr.message, job); } else { status(queue, \"yellow\"); sendDue(queue); } finish(); });\n  });\n}\nconst jobs = context.get(\"_influxRetryJobs\") || [];\njobs.push(msg);\ncontext.set(\"_influxRetryJobs\", jobs);\nif (context.get(\"_influxRetryBusy\")) return null;\ncontext.set(\"_influxRetryBusy\", true);\nprocessNext();\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1200,
+    "y": 790,
+    "wires": [
+      [
+        "leak_influx_retry_http"
+      ]
+    ]
+  },
+  {
+    "id": "leak_influx_retry_http",
+    "type": "http request",
+    "z": "leak_tab",
+    "name": "Retry InfluxDB write",
+    "method": "use",
+    "ret": "txt",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 1470,
+    "y": 790,
+    "wires": [
+      [
+        "leak_influx_retry_queue",
+        "leak_influx_retry_debug"
+      ]
+    ]
+  },
+  {
+    "id": "leak_influx_retry_debug",
+    "type": "debug",
+    "z": "leak_tab",
+    "name": "Influx durable write status",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "statusCode",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 1730,
+    "y": 790,
+    "wires": []
+  },
+  {
+    "id": "leak_influx_retry_catch",
+    "type": "catch",
+    "z": "leak_tab",
+    "name": "Influx write network retry",
+    "scope": [
+      "leak_influx_retry_http"
+    ],
+    "uncaught": false,
+    "x": 1470,
+    "y": 850,
+    "wires": [
+      [
+        "leak_influx_retry_queue"
+      ]
+    ]
   }
 ]

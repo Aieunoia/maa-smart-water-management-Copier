@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
+#include <LittleFS.h>
 #include <time.h>
 
 #include "config.h"
@@ -19,6 +20,10 @@ constexpr char DEVICE_ID[] = "esp8266-irrigation-01";
 constexpr char MQTT_TOPIC[] = "ma'a/site01/sensors/soil";
 constexpr unsigned long WIFI_RETRY_MS = 10000UL;
 constexpr unsigned long MQTT_RETRY_MS = 5000UL;
+constexpr unsigned long MQTT_QUEUE_FLUSH_MS = 250UL;
+constexpr size_t MQTT_QUEUE_MAX_BYTES = 96 * 1024;
+constexpr char MQTT_QUEUE_PATH[] = "/mqtt-queue.jsonl";
+constexpr char MQTT_QUEUE_TEMP_PATH[] = "/mqtt-queue.tmp";
 constexpr time_t VALID_TIME_EPOCH = 1577836800;  // 2020-01-01 UTC
 
 PubSubClient mqttClient(networkClient);
@@ -26,7 +31,198 @@ unsigned long lastRead = 0;
 unsigned long lastWiFiAttempt = 0;
 unsigned long lastMqttAttempt = 0;
 unsigned long lastTimeNotice = 0;
+unsigned long lastQueueFlush = 0;
+unsigned long lastQueueFullNotice = 0;
 bool ntpStarted = false;
+bool queueReady = false;
+
+// Read one complete JSONL record. An unfinished record at EOF is ignored so a
+// reset during a flash write cannot poison every later replay attempt.
+bool readQueueLine(File &file, char *output, size_t outputSize,
+                   bool &complete) {
+  size_t length = 0;
+  bool tooLong = false;
+  complete = false;
+  while (file.available()) {
+    const char value = static_cast<char>(file.read());
+    if (value == '\n') {
+      complete = true;
+      break;
+    }
+    if (value != '\r') {
+      if (length + 1 < outputSize) {
+        output[length++] = value;
+      } else {
+        tooLong = true;
+      }
+    }
+  }
+  output[length] = '\0';
+  return complete && !tooLong && length > 0;
+}
+
+bool initializeQueue() {
+  if (!LittleFS.begin()) {
+    Serial.println("LittleFS mount failed; offline MQTT queue unavailable.");
+    return false;
+  }
+
+  // A reset between removing the old queue and renaming the compacted copy is
+  // recoverable: use the completed temporary file if the queue path is absent.
+  if (LittleFS.exists(MQTT_QUEUE_TEMP_PATH)) {
+    if (!LittleFS.exists(MQTT_QUEUE_PATH)) {
+      if (!LittleFS.rename(MQTT_QUEUE_TEMP_PATH, MQTT_QUEUE_PATH)) {
+        Serial.println("Could not recover temporary MQTT queue; queue disabled.");
+        return false;
+      }
+    } else {
+      LittleFS.remove(MQTT_QUEUE_TEMP_PATH);
+    }
+  }
+
+  Serial.printf("LittleFS ready; MQTT queue limit is %u KiB.\n",
+                static_cast<unsigned>(MQTT_QUEUE_MAX_BYTES / 1024));
+  return true;
+}
+
+bool enqueueMessage(const char *message) {
+  if (!queueReady) return false;
+
+  const size_t messageLength = strlen(message);
+  size_t currentSize = 0;
+  if (LittleFS.exists(MQTT_QUEUE_PATH)) {
+    File existing = LittleFS.open(MQTT_QUEUE_PATH, "r");
+    if (!existing) return false;
+    currentSize = existing.size();
+    existing.close();
+  }
+  if (messageLength + 1 > 512 ||
+      currentSize + messageLength + 1 > MQTT_QUEUE_MAX_BYTES) {
+    const unsigned long now = millis();
+    if (now - lastQueueFullNotice >= 60000UL) {
+      lastQueueFullNotice = now;
+      Serial.println("MQTT offline queue full; newest measurement dropped.");
+    }
+    return false;
+  }
+
+  File queue = LittleFS.open(MQTT_QUEUE_PATH, "a");
+  if (!queue) {
+    Serial.println("Could not open LittleFS MQTT queue for append.");
+    return false;
+  }
+  const size_t written = queue.print(message);
+  const size_t newlineWritten = queue.print('\n');
+  queue.close();
+  if (written != messageLength || newlineWritten != 1) {
+    Serial.println("LittleFS MQTT queue write was incomplete.");
+    return false;
+  }
+  return true;
+}
+
+bool queueHasPendingMessages() {
+  if (!queueReady || !LittleFS.exists(MQTT_QUEUE_PATH)) return false;
+  File queue = LittleFS.open(MQTT_QUEUE_PATH, "r");
+  if (!queue) return true;
+  const bool pending = queue.size() > 0;
+  queue.close();
+  return pending;
+}
+
+bool removeQueueHead() {
+  File input = LittleFS.open(MQTT_QUEUE_PATH, "r");
+  if (!input) return false;
+
+  char line[512];
+  bool complete = false;
+  readQueueLine(input, line, sizeof(line), complete);  // discard sent record
+  if (!complete) {
+    input.close();
+    LittleFS.remove(MQTT_QUEUE_PATH);
+    Serial.println("Discarded incomplete MQTT queue record.");
+    return true;
+  }
+
+  File output = LittleFS.open(MQTT_QUEUE_TEMP_PATH, "w");
+  if (!output) {
+    input.close();
+    Serial.println("Could not compact LittleFS MQTT queue.");
+    return false;
+  }
+
+  bool copyOk = true;
+  while (input.available()) {
+    const bool validLine = readQueueLine(input, line, sizeof(line), complete);
+    if (!complete) break;  // discard a partial tail left by a reset/write fault
+    if (!validLine) continue;
+    const size_t length = strlen(line);
+    if (output.print(line) != length || output.print('\n') != 1) {
+      copyOk = false;
+      break;
+    }
+  }
+  input.close();
+  const bool hasRemainingMessages = output.size() > 0;
+  output.close();
+  if (!copyOk) {
+    LittleFS.remove(MQTT_QUEUE_TEMP_PATH);
+    Serial.println("LittleFS MQTT queue compaction failed; record retained.");
+    return false;
+  }
+
+  if (!LittleFS.remove(MQTT_QUEUE_PATH)) {
+    Serial.println("Could not replace LittleFS MQTT queue; record retained.");
+    return false;
+  }
+  if (!hasRemainingMessages) {
+    LittleFS.remove(MQTT_QUEUE_TEMP_PATH);
+    return true;
+  }
+  if (!LittleFS.rename(MQTT_QUEUE_TEMP_PATH, MQTT_QUEUE_PATH)) {
+    Serial.println("MQTT queue replacement deferred; reset recovers its temp file.");
+    queueReady = false;
+    return false;
+  }
+  return true;
+}
+
+void flushOneQueuedMessage(unsigned long now) {
+  if (!queueReady || !mqttClient.connected() ||
+      now - lastQueueFlush < MQTT_QUEUE_FLUSH_MS ||
+      !LittleFS.exists(MQTT_QUEUE_PATH)) {
+    return;
+  }
+  lastQueueFlush = now;
+
+  File queue = LittleFS.open(MQTT_QUEUE_PATH, "r");
+  if (!queue) return;
+  if (queue.size() == 0) {
+    queue.close();
+    LittleFS.remove(MQTT_QUEUE_PATH);
+    return;
+  }
+  char message[512];
+  bool complete = false;
+  const bool validLine = readQueueLine(queue, message, sizeof(message), complete);
+  queue.close();
+  if (!complete) {
+    LittleFS.remove(MQTT_QUEUE_PATH);  // only a partial tail remains
+    Serial.println("Discarded incomplete MQTT queue tail.");
+    return;
+  }
+  if (!validLine) {
+    Serial.println("Invalid MQTT queue entry; removing it.");
+    removeQueueHead();
+    return;
+  }
+
+  if (!mqttClient.publish(MQTT_TOPIC, message, false)) {
+    Serial.println("MQTT backlog publish failed; keeping queue entry.");
+    return;
+  }
+  if (removeQueueHead()) Serial.println("One queued MQTT measurement replayed.");
+}
 
 int readSoilRaw() {
   long sum = 0;
@@ -125,8 +321,8 @@ void maintainNetwork(unsigned long now) {
   mqttClient.loop();
 }
 
-void publishSoil(int raw, int percent, bool fault, bool alert) {
-  if (!mqttClient.connected()) return;
+void queueSoil(int raw, int percent, bool fault, bool alert) {
+  if (!mqttConfigured()) return;
 
   char message[384];
   char timestamp[21];
@@ -151,16 +347,25 @@ void publishSoil(int raw, int percent, bool fault, bool alert) {
   }
 
   if (length <= 0 || length >= static_cast<int>(sizeof(message))) return;
-  if (mqttClient.publish(MQTT_TOPIC, message, false)) {
-    Serial.println("MQTT soil measurement published.");
-  } else {
-    Serial.println("MQTT publish failed; next sample will retry.");
+  if (mqttClient.connected() && !queueHasPendingMessages()) {
+    if (mqttClient.publish(MQTT_TOPIC, message, false)) {
+      Serial.println("MQTT soil measurement published.");
+      return;
+    }
+    Serial.println("MQTT publish failed; saving measurement locally.");
+  }
+
+  if (queueReady && enqueueMessage(message)) {
+    Serial.println("Soil measurement saved to LittleFS MQTT queue.");
+  } else if (!mqttClient.connected()) {
+    Serial.println("Measurement not queued; LittleFS is unavailable or full.");
   }
 }
 }  // namespace
 
 void setup() {
   Serial.begin(115200);
+  queueReady = initializeQueue();
   pinMode(ALERT_PIN, OUTPUT);
   digitalWrite(ALERT_PIN, ALERT_OFF);
 
@@ -185,6 +390,7 @@ void setup() {
 void loop() {
   const unsigned long now = millis();
   maintainNetwork(now);
+  flushOneQueuedMessage(now);
 
   if (now - lastRead >= PERIOD_MS) {
     lastRead = now;
@@ -199,7 +405,7 @@ void loop() {
         "\"soil_fault\":%s,\"alert\":%s}\n",
         raw, percent, soilState(percent), fault ? "true" : "false",
         alert ? "true" : "false");
-    publishSoil(raw, percent, fault, alert);
+    queueSoil(raw, percent, fault, alert);
   }
   delay(1);
 }

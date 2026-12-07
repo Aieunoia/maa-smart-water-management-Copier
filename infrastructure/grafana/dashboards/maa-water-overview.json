@@ -633,32 +633,24 @@
             {
               "type": "value",
               "options": {
+                "0": {
+                  "text": "NO ACTION / NEUTRAL",
+                  "color": "blue"
+                },
                 "1": {
-                  "text": "ARROSER",
+                  "text": "WATER",
                   "color": "orange"
                 },
                 "2": {
-                  "text": "NE PAS ARROSER – SOL HUMIDE",
+                  "text": "DO NOT WATER - WET SOIL",
                   "color": "green"
                 },
                 "3": {
-                  "text": "NE PAS ARROSER – PLUIE ANNONCÉE",
-                  "color": "blue"
-                },
-                "4": {
-                  "text": "MÉTÉO INDISPONIBLE",
-                  "color": "yellow"
-                },
-                "5": {
-                  "text": "CAPTEUR HORS PLAGE",
-                  "color": "red"
-                },
-                "6": {
-                  "text": "ZONE INTERMÉDIAIRE",
+                  "text": "DO NOT WATER - RAIN FORECAST",
                   "color": "blue"
                 },
                 "7": {
-                  "text": "DONNÉES CAPTEUR INACTIVES",
+                  "text": "SENSOR DATA INACTIVE",
                   "color": "gray"
                 }
               }
@@ -693,7 +685,7 @@
       },
       "targets": [
         {
-          "query": "import \"date\"\nfrom(bucket: \"water_management\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"irrigation_decision\" and r._field == \"irrigation_state\") |> group(columns: []) |> last() |> map(fn: (r) => ({r with _value: if r._time < date.sub(from: now(), d: 10m) then 7 else if r._value == \"ARROSER\" then 1 else if r._value == \"NE_PAS_ARROSER_SOL_HUMIDE\" then 2 else if r._value == \"NE_PAS_ARROSER_PLUIE\" then 3 else if r._value == \"METEO_INDISPONIBLE\" then 4 else if r._value == \"CAPTEUR_HORS_PLAGE\" then 5 else 6})) |> keep(columns: [\"_time\", \"_value\"])",
+          "query": "import \"date\"\nfrom(bucket: \"water_management\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"irrigation_decision\" and r._field == \"irrigation_state\") |> group(columns: []) |> last() |> map(fn: (r) => ({r with _value: if r._time < date.sub(from: now(), d: 30s) then 7 else if r._value == \"ARROSER\" then 1 else if r._value == \"NE_PAS_ARROSER_SOL_HUMIDE\" then 2 else if r._value == \"NE_PAS_ARROSER_PLUIE\" then 3 else 0})) |> keep(columns: [\"_time\", \"_value\"])",
           "refId": "A",
           "datasource": {
             "type": "influxdb",
@@ -703,7 +695,7 @@
           "rawQuery": true
         }
       ],
-      "description": "A decision older than 10 minutes indicates that no new soil measurement has reached Node-RED."
+      "description": "Only the three actionable decisions are shown. Neutral 30-60% readings produce no irrigation state. A reading older than 30 seconds means soil data is inactive."
     },
     {
       "id": 10,

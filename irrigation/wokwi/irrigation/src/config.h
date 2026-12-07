@@ -42,7 +42,7 @@
 #define SOIL_DRY_PCT    30           // sol sec si pourcentage < 30
 #define SOIL_WET_PCT    60           // sol humide si pourcentage > 60
 #define SOIL_FAULT_LOW_RAW  5        // lecture proche de GND: capteur/cable a verifier
-#define SOIL_FAULT_HIGH_RAW 1018     // lecture proche du maximum ADC: verifier/calibrer
+#define SOIL_FAULT_HIGH_RAW 1025     // 1024 est une valeur seche valide sur ce montage
 
 // --- Cadence ---
 #define PERIOD_MS       5000UL       // une mesure toutes les 5 s

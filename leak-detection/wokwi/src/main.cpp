@@ -80,7 +80,6 @@ constexpr int TAP_PIN = 27;
 constexpr int NIGHT_PIN = 26;
 constexpr int APP_CLOSE_PIN = 25;
 
-// Visible outputs. The blue LED represents a valve actuator for now.
 constexpr int FLOW_LED_PIN = 18;
 constexpr int ALERT_LED_PIN = 19;
 constexpr int VALVE_LED_PIN = 21;
@@ -92,8 +91,6 @@ constexpr unsigned long DAY_LIMIT_MIN = 15;
 constexpr unsigned long SAMPLE_MS = 250;
 constexpr unsigned long PRINT_MS = 1000;
 
-// Demo speed: five real seconds represent one minute of open-tap time.
-// Use 60000 for real time when replacing the switches with actual inputs.
 constexpr unsigned long DEMO_MS_PER_MINUTE = 5000;
 
 bool wasTapOpen = false;

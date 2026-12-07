@@ -6,7 +6,7 @@ Le flux partageable est `flows.json`. Il reçoit les mesures `ma'a/site01/leak/f
 
 Avec le projet Docker Compose, utiliser le Node-RED existant sur `http://127.0.0.1:1880`. Le flux `flows.json` est prêt pour HiveMQ sur `hivemq:8883` avec le certificat monté à `/data/hivemq-ca.pem`. Importer uniquement les nœuds de fuite et réutiliser le broker HiveMQ déjà configuré si celui-ci possède les bons identifiants. Ne pas écraser l'onglet d'irrigation ni le volume `node_red_data`. Le flux utilise TLS et vérifie le certificat du serveur.
 
-Pour le test Telegram final, remplir `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` dans `infrastructure/.env` (ignoré par Git), puis recréer seulement le service Node-RED avec `docker compose -f infrastructure/docker-compose.yml up -d --no-deps --force-recreate node-red`. Ne pas publier le token. Un seul programme doit appeler `getUpdates` pour ce bot.
+Pour les alertes de fuite et d'irrigation, utiliser le meme bot Telegram personnel : `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` dans `infrastructure/.env` (ignore par Git). Apres modification, redemarrer Node-RED avec `docker compose -f infrastructure/docker-compose.yml up -d --no-deps --force-recreate node-red`. Ne pas publier le token. Un seul programme doit appeler `getUpdates` pour ce bot.
 
 L'ancien lancement autonome avec `data/telegram.env` reste possible pour comparer avec l'ancien PC :
 
